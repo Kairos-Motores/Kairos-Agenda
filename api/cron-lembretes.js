@@ -216,7 +216,7 @@ export default async function handler(req, res) {
     for (const ficha of fichas) {
       if (ficha.cr4a1_fixada === 'Arq' || ficha.cr4a1_fixada === 'Arquivada') continue;
       const tarefas = extrairTarefasNode(ficha.cr4a1_descricao || '');
-      if (tarefas.length === 0) continue;
+      if (tarefas.length === 0 || tarefas.every(t => t.concluida)) continue;
 
       const parsed = parseAtividadesRaw(ficha.cr4a1_atividades);
       const enviados = new Set(Array.isArray(parsed.meta.lembretesSubtasksEnviados) ? parsed.meta.lembretesSubtasksEnviados : []);

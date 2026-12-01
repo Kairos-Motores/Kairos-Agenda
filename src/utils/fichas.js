@@ -11,7 +11,9 @@ export const avisarFichasDoResponsavel = async (user) => {
   try {
     const filtro = encodeURIComponent(`cr4a1_responsavel_login eq '${user}'`);
     const data = await (await fetch(`${API_PROXY}?table=cr4a1_fichas&$filter=${filtro}`)).json();
-    const pendentes = (data.value || []).filter(f => f.cr4a1_data_inicio && f.cr4a1_notificado !== 'Sim');
+    const pendentes = (data.value || []).filter(
+      f => f.cr4a1_data_inicio && f.cr4a1_notificado !== 'Sim' && f.cr4a1_concluida !== 'Sim' && f.cr4a1_fixada !== 'Arq' && f.cr4a1_fixada !== 'Arquivada'
+    );
     for (const ficha of pendentes) {
       toast.success(`Nova ficha com data: ${ficha.cr4a1_titulo} (${format(new Date(ficha.cr4a1_data_inicio), 'dd/MM HH:mm')})`, { icon: '📌', duration: 7000 });
       await fetch(`${API_PROXY}?table=cr4a1_fichas&id=${ficha.cr4a1_fichaid}`, {

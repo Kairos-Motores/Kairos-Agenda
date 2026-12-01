@@ -1131,7 +1131,7 @@ export const TrelloPanel = ({
       const agoraMs = Date.now();
       const wsNome = todasOpcoes.find(w => w.cr4a1_calendarios_workspacesid === workspaceId)?.cr4a1_nome || '';
       for (const ficha of fichas) {
-        if (ehFichaArquivada(ficha) || ficha.cr4a1_concluida === 'Sim') continue;
+        if (ehFichaArquivada(ficha) || ficha.cr4a1_concluida === 'Sim' || calcularProgressoFicha(ficha, fichas).concluida) continue;
         const tarefas = extrairTarefas(ficha.cr4a1_descricao);
         if (!tarefas.length) continue;
 

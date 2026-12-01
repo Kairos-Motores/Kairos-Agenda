@@ -637,10 +637,65 @@ function App() {
   }, [user, allUsers, currentUser]);
 
   useEffect(() => {
-    const checkNotifications = () => {
+    const statusFichaCache = new Map();
+
+    const eventoEstaConcluidoNaFicha = async (event) => {
+      if (event.cr4a1_concluida === 'Sim' || event.cr4a1_concluida === true) return true;
+      const evId = event.cr4a1_agenda_kairosid;
+      const evKey = String(event.cr4a1_event_id || '');
+      const ehVinculadoFicha = evKey.startsWith('ficha-') || evKey.startsWith('subtask-') || event.cr4a1_tipo === 'Tarefa';
+      if (!ehVinculadoFicha) return false;
+
+      const cacheKey = evId || evKey;
+      const cached = statusFichaCache.get(cacheKey);
+      if (cached && (Date.now() - cached.ts) < 60000) {
+        return cached.concluida;
+      }
+
+      let concluida = false;
+      try {
+        let filter = '';
+        if (evKey.startsWith('ficha-')) {
+          const fichaId = evKey.slice(6);
+          if (fichaId) filter = `cr4a1_fichaid eq '${fichaId}'`;
+        } else if (evKey.startsWith('subtask-')) {
+          const fichaId = evKey.slice(8, 44);
+          if (fichaId) filter = `cr4a1_fichaid eq '${fichaId}'`;
+        } else if (evId) {
+          filter = `cr4a1_evento_id eq '${evId}'`;
+        }
+
+        if (filter) {
+          const res = await fetch(`/api/dataverse-proxy?table=cr4a1_fichas&$select=cr4a1_fichaid,cr4a1_concluida,cr4a1_fixada,cr4a1_descricao&$filter=${encodeURIComponent(filter)}`);
+          if (res.ok) {
+            const data = await res.json();
+            const ficha = data?.value?.[0];
+            if (ficha) {
+              if (ficha.cr4a1_concluida === 'Sim' || ficha.cr4a1_fixada === 'Arq' || ficha.cr4a1_fixada === 'Arquivada') {
+                concluida = true;
+              } else if (evKey.startsWith('subtask-') && ficha.cr4a1_descricao) {
+                const doc = new DOMParser().parseFromString(ficha.cr4a1_descricao, 'text/html');
+                const items = [...doc.querySelectorAll('li[data-type="taskItem"]')];
+                if (items.length > 0 && items.every(li => li.getAttribute('data-checked') === 'true')) {
+                  concluida = true;
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        // Em caso de falha de rede, mantém comportamento padrão
+      }
+
+      statusFichaCache.set(cacheKey, { concluida, ts: Date.now() });
+      return concluida;
+    };
+
+    const checkNotifications = async () => {
       const now = new Date();
-      events.forEach(event => {
-        if (event.cr4a1_dia_inteiro || !event.cr4a1_hora_inicio) return;
+      for (const event of events) {
+        if (event.cr4a1_dia_inteiro || !event.cr4a1_hora_inicio) continue;
+        if (event.cr4a1_concluida === 'Sim' || event.cr4a1_concluida === true) continue;
         const [year, month, day] = event.cr4a1_data_inicio.split('T')[0].split('-').map(Number);
         const [hours, minutes] = event.cr4a1_hora_inicio.split(':').map(Number);
         const eventDate = new Date(year, month - 1, day, hours, minutes, 0);
@@ -650,9 +705,12 @@ function App() {
         // Verifica se o evento pertence ao usuário logado ou se foi atribuído a ele
         const responsaveis = (event.cr4a1_user_login || '').split(',').map(s => s.trim().toLowerCase());
         const souResponsavel = responsaveis.includes((user || '').toLowerCase());
+        if (!souResponsavel || diffMin < -2 || diffMin > 30) continue;
+
+        if (await eventoEstaConcluidoNaFicha(event)) continue;
 
         // 1. Alerta por E-mail e Sininho no App (15 minutos antes de começar ou se já estiver na janela de início)
-        if (souResponsavel && diffMin >= -2 && diffMin <= 15) {
+        if (diffMin <= 15) {
           const mailKey = `mail_event_${event.cr4a1_agenda_kairosid}_${event.cr4a1_data_inicio}`;
           if (!sessionStorage.getItem(mailKey)) {
             sessionStorage.setItem(mailKey, 'true');
@@ -662,7 +720,7 @@ function App() {
 
         // 2. Notificação no Dispositivo (Service Worker / Notification API com janela de tolerância para evitar perda de tick)
         const milestones = [30, 15, 5, 0];
-        if (souResponsavel && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
           milestones.forEach(m => {
             if (diffMin <= m && diffMin >= (m - 2)) {
               const notificationKey = `${event.cr4a1_agenda_kairosid}_m${m}`;
@@ -688,7 +746,7 @@ function App() {
             }
           });
         }
-      });
+      }
       if (notifiedRef.current.size > 100) notifiedRef.current.clear();
     };
 
