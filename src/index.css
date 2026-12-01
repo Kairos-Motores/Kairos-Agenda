@@ -173,6 +173,21 @@
   to { opacity: 0; transform: translateY(100%); }
 }
 
+/* Fallback seguro para WebViews/navegadores mobile sem suporte a dvh */
+.dialog-max-height {
+  max-height: 92vh;
+  max-height: 92dvh;
+}
+.dialog-sheet-height {
+  height: 92vh;
+  height: 92dvh;
+}
+@media (min-width: 640px) {
+  .dialog-sheet-height {
+    height: 90vh;
+  }
+}
+
 /* Estado de foco MD3 (state layer) para navegação por teclado */
 button:focus-visible,
 input:focus-visible,

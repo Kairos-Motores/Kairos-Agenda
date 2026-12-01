@@ -4492,7 +4492,7 @@ export const TrelloPanel = ({
 
       {editando && (
         <Dialog open onOpenChange={(open) => !open && setEditando(null)}>
-          <DialogContent className="max-w-2xl sm:max-w-4xl lg:max-w-5xl h-[92dvh] sm:h-[90vh] p-0 overflow-hidden flex flex-col">
+          <DialogContent className="max-w-2xl sm:max-w-4xl lg:max-w-5xl dialog-sheet-height min-h-[70vh] p-0 overflow-hidden flex flex-col">
             <FichaForm
               inicial={editando.form}
               coresRecentes={coresRecentesFicha}
@@ -7875,7 +7875,7 @@ const ExportarListaDialog = ({ lista, fichas, etiquetas, allUsers, workspaceNome
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-3xl sm:max-w-4xl lg:max-w-5xl h-[92dvh] sm:h-[92vh] flex flex-col p-3 sm:p-6 overflow-hidden">
+      <DialogContent className="max-w-3xl sm:max-w-4xl lg:max-w-5xl dialog-sheet-height min-h-[70vh] flex flex-col p-3 sm:p-6 overflow-hidden">
         <DialogHeader className="shrink-0">
           <DialogTitle className="flex items-center gap-2">
             <Share2 className="size-5 text-primary" />

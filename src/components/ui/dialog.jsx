@@ -43,7 +43,7 @@ export const DialogContent = React.forwardRef(({ className, overlayClassName, ch
                 onInteractOutside?.(e);
             }}
             className={cn(
-                "fixed inset-x-0 bottom-0 z-[12001] w-full max-h-[92dvh] overflow-y-auto overscroll-contain",
+                "fixed inset-x-0 bottom-0 z-[12001] w-full dialog-max-height overflow-y-auto overscroll-contain transform-gpu will-change-transform isolate",
                 "rounded-t-[28px] rounded-b-none border-t border-border/80 bg-card px-3 sm:px-6 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl outline-none",
                 "sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:max-h-[88vh] sm:rounded-[28px] sm:border sm:p-6 w-full max-w-lg sm:w-[92vw]",
                 "data-[state=open]:animate-[sheet-in_0.3s_cubic-bezier(0.2,0,0,1)] data-[state=closed]:animate-[sheet-out_0.2s_ease-in]",
