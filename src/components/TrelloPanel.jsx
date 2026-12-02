@@ -4895,6 +4895,7 @@ const FichaForm = ({
   }, [dependenciasFichasIds, fichas]);
 
   const fichasCandidatasParaDependencia = useMemo(() => {
+    if (!isEditing) return [];
     const idAtual = fichaOriginal?.cr4a1_fichaid;
     return fichas.filter(f => {
       if (!f || !f.cr4a1_fichaid) return false;
@@ -4910,7 +4911,12 @@ const FichaForm = ({
       }
       return true;
     });
-  }, [fichas, fichaOriginal, buscaDep, listas]);
+  }, [isEditing, fichas, fichaOriginal, buscaDep, listas]);
+
+  const descricaoHtmlSemTarefas = useMemo(
+    () => extrairDescricaoHtmlSemTarefas(form.descricao),
+    [form.descricao]
+  );
 
   const handleSelectCor = (novaCor) => {
     set('cor', novaCor);
@@ -5764,14 +5770,13 @@ const FichaForm = ({
             )}
 
             {/* Descrição Formatada (com suporte a imagens coladas) */}
-            {extrairDescricaoHtmlSemTarefas(form.descricao) ? (
+            {descricaoHtmlSemTarefas ? (
               <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4">
                 <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                   Descrição
                 </Label>
                 <RichTextEditor
-                  key={form.descricao}
-                  value={extrairDescricaoHtmlSemTarefas(form.descricao)}
+                  value={descricaoHtmlSemTarefas}
                   editable={false}
                   minHeightClass="min-h-0"
                 />
@@ -6000,7 +6005,7 @@ const FichaForm = ({
         </div>
 
         {/* Rodapé no Modo de Visualização */}
-        <DialogFooter className="shrink-0 p-3 sm:p-4 border-t border-border/60 bg-card/95 backdrop-blur-md flex-nowrap items-center justify-between gap-1.5 sm:gap-2 shadow-lg mt-0">
+        <DialogFooter className="shrink-0 p-3 sm:p-4 border-t border-border/60 bg-card sm:bg-card/95 sm:backdrop-blur-md flex-nowrap items-center justify-between gap-1.5 sm:gap-2 shadow-lg mt-0">
           <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
             <Button type="button" variant="ghost" size="sm" className="text-destructive h-9 px-2 sm:px-3 text-xs sm:text-sm" onClick={onDelete}>
               <Trash2 className="size-3.5 sm:size-4" /> <span className="hidden sm:inline">Excluir</span>
