@@ -3396,7 +3396,7 @@ export const TrelloPanel = ({
   const headerOutlineBtnClass = headerTemaFundo?.btnOutlineClass || '';
 
   return (
-    <div className="flex w-full flex-col gap-2.5 rounded-2xl p-2.5" style={fundoEstilo}>
+    <div className={`flex w-full flex-col gap-2.5 rounded-2xl p-2.5 ${editando ? 'invisible sm:visible' : ''}`} style={fundoEstilo}>
       <header className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center justify-between gap-2 w-full sm:w-auto">
           <div className="flex items-center gap-2 min-w-0">
@@ -4492,7 +4492,10 @@ export const TrelloPanel = ({
 
       {editando && (
         <Dialog open onOpenChange={(open) => !open && setEditando(null)}>
-          <DialogContent className="max-w-2xl sm:max-w-4xl lg:max-w-5xl dialog-sheet-height min-h-[70vh] p-0 overflow-hidden flex flex-col">
+          <DialogContent
+            overlayClassName="hidden sm:block"
+            className="inset-0 top-0 right-0 bottom-0 left-0 h-full max-h-none rounded-none border-0 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:max-w-4xl lg:max-w-5xl sm:h-[90vh] sm:max-h-[90vh] sm:rounded-[28px] sm:border p-0 overflow-hidden flex flex-col"
+          >
             <FichaForm
               inicial={editando.form}
               coresRecentes={coresRecentesFicha}
