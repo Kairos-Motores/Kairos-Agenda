@@ -1346,7 +1346,7 @@ function App() {
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
-        style={{ minHeight: '100vh', backgroundColor: 'var(--bg-page)', display: 'flex', flexDirection: 'column' }}
+        style={{ minHeight: '100vh', backgroundColor: 'var(--bg-page)', display: 'flex', flexDirection: 'column', overflowX: 'clip', maxWidth: '100vw' }}
       >
         <Toaster
           position="bottom-center"
@@ -2262,6 +2262,7 @@ function App() {
               height: !['tasks', 'notas', 'bi', 'trello', 'passagens'].includes(appMode) && ['month', 'day', '3days', 'week'].includes(view) ? 'calc(100vh - 50px)' : undefined,
               maxHeight: !['tasks', 'notas', 'bi', 'trello', 'passagens'].includes(appMode) && ['month', 'day', '3days', 'week'].includes(view) ? 'calc(100vh - 50px)' : undefined,
               overflow: !['tasks', 'notas', 'bi', 'trello', 'passagens'].includes(appMode) && ['month', 'day', '3days', 'week'].includes(view) ? 'hidden' : 'visible',
+              overflowX: 'clip',
               padding: (!['tasks', 'notas', 'bi', 'trello', 'passagens'].includes(appMode) && ['day', '3days', 'week'].includes(view))
                 ? '0'
                 : (!['tasks', 'notas', 'bi', 'trello', 'passagens'].includes(appMode) && view === 'month' ? '6px 8px 8px 8px' : undefined),

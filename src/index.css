@@ -200,14 +200,18 @@ a:focus-visible,
   border-radius: 4px;
 }
 
+html {
+  overflow-x: clip;
+}
+
 body {
   font-family: 'Poppins', sans-serif;
   background-color: var(--bg-page);
   color: var(--text-primary);
   width: 100%;
   max-width: 100vw;
-  /* CORREÇÃO: Permite a rolagem vertical, mas esconde a horizontal */
-  overflow-x: hidden;
+  /* CORREÇÃO: Permite a rolagem vertical, mas impede rolagem/estiramento horizontal da página */
+  overflow-x: clip;
   overflow-y: auto; 
   min-height: 100vh;
   -webkit-user-select: none;

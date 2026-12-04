@@ -3396,7 +3396,7 @@ export const TrelloPanel = ({
   const headerOutlineBtnClass = headerTemaFundo?.btnOutlineClass || '';
 
   return (
-    <div className={`flex w-full flex-col gap-2.5 rounded-2xl p-2.5 ${editando ? 'invisible sm:visible' : ''}`} style={fundoEstilo}>
+    <div className={`flex w-full max-w-full overflow-x-clip flex-col gap-2.5 rounded-2xl p-2.5 ${editando ? 'invisible sm:visible' : ''}`} style={fundoEstilo}>
       <header className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center justify-between gap-2 w-full sm:w-auto">
           <div className="flex items-center gap-2 min-w-0">
