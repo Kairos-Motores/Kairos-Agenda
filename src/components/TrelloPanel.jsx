@@ -269,36 +269,50 @@ const compararFichasIndividual = (a, b, crit) => {
       const tB = (b.cr4a1_titulo || '').trim();
       return tB.localeCompare(tA, 'pt-BR', { sensitivity: 'base' });
     }
+    case 'concluidas_primeiro': {
+      const cA = a.cr4a1_concluida === 'Sim' ? 1 : 0;
+      const cB = b.cr4a1_concluida === 'Sim' ? 1 : 0;
+      return cB - cA;
+    }
+    case 'concluidas_final': {
+      const cA = a.cr4a1_concluida === 'Sim' ? 1 : 0;
+      const cB = b.cr4a1_concluida === 'Sim' ? 1 : 0;
+      return cA - cB;
+    }
     default:
       return 0;
   }
 };
 
 // Ordenação flexível com suporte a múltiplos critérios simultâneos
-// Regra mandatória: fichas concluídas SEMPRE ficam no final de cada lista!
+// Por padrão, fichas concluídas ficam no final — exceto quando o usuário escolhe "Concluídas primeiro"
 const ordenarFichasPorCriterio = (fichasLista, criterio = 'padrao') => {
   const listaCriterios = Array.isArray(criterio)
     ? criterio.filter(c => c && c !== 'padrao')
     : (criterio && criterio !== 'padrao' ? [criterio] : []);
 
-  return [...fichasLista].sort((a, b) => {
-    // 1. REGRA MANDATÓRIA: Fichas concluídas SEMPRE ficam no final!
-    const cA = a.cr4a1_concluida === 'Sim' ? 1 : 0;
-    const cB = b.cr4a1_concluida === 'Sim' ? 1 : 0;
-    if (cA !== cB) return cA - cB;
+  const concluidasPrimeiro = listaCriterios.includes('concluidas_primeiro');
 
-    // 2. Fichas fixadas no topo (dentro do grupo pendente ou concluído)
+  return [...fichasLista].sort((a, b) => {
+    if (!concluidasPrimeiro) {
+      // Regra padrão: Fichas concluídas ficam no final
+      const cA = a.cr4a1_concluida === 'Sim' ? 1 : 0;
+      const cB = b.cr4a1_concluida === 'Sim' ? 1 : 0;
+      if (cA !== cB) return cA - cB;
+    }
+
+    // Fichas fixadas no topo
     const fixadaA = a.cr4a1_fixada === 'Sim' ? 0 : 1;
     const fixadaB = b.cr4a1_fixada === 'Sim' ? 0 : 1;
     if (fixadaA !== fixadaB) return fixadaA - fixadaB;
 
-    // 3. Aplica os múltiplos critérios selecionados em ordem de precedência
+    // Aplica os múltiplos critérios selecionados em ordem de precedência
     for (const crit of listaCriterios) {
       const res = compararFichasIndividual(a, b, crit);
       if (res !== 0) return res;
     }
 
-    // 4. Desempate: ordem manual pré-definida
+    // Desempate: ordem manual pré-definida
     return (a.cr4a1_ordem ?? 0) - (b.cr4a1_ordem ?? 0);
   });
 };
@@ -8941,6 +8955,8 @@ const ListaSincronizacaoAgendaMenu = ({ lista, syncConfig = { fichas: false, sub
 };
 
 const CRITERIOS_ORDENACAO = [
+  { id: 'concluidas_primeiro', rotulo: 'Status: Concluídas primeiro' },
+  { id: 'concluidas_final', rotulo: 'Status: Pendentes primeiro (Concluídas no final)' },
   { id: 'prioridade_alta', rotulo: 'Prioridade: Mais alta primeiro' },
   { id: 'prioridade_baixa', rotulo: 'Prioridade: Mais baixa primeiro' },
   { id: 'data_recente', rotulo: 'Prazo: Mais próximo primeiro (Urgência)' },
@@ -8962,7 +8978,14 @@ const ListaOrdenacaoMenu = ({ criterioAtual = 'padrao', onChange }) => {
     if (criteriosAtivos.includes(critId)) {
       novos = criteriosAtivos.filter(c => c !== critId);
     } else {
-      novos = [...criteriosAtivos, critId];
+      const opostos = {
+        concluidas_primeiro: 'concluidas_final',
+        concluidas_final: 'concluidas_primeiro'
+      };
+      const semOposto = opostos[critId]
+        ? criteriosAtivos.filter(c => c !== opostos[critId])
+        : criteriosAtivos;
+      novos = [...semOposto, critId];
     }
     onChange(novos.length === 0 ? 'padrao' : novos);
   };
