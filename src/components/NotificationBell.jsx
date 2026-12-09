@@ -6,6 +6,7 @@ import { Badge } from './ui/badge';
 import { toast } from 'react-hot-toast';
 import { parseFichaMeta } from '../utils/atividades';
 import { parseListaNotificacoes } from '../utils/automacoes';
+import { extrairMetaConteudoNota } from '../utils/coresRecentes';
 
 const NOTIFICACOES_STORAGE_KEY = 'kairos_notificacoes_recentes';
 const NOTIFICACOES_LIDAS_KEY = 'kairos_notificacoes_lidas_ids';
@@ -63,9 +64,11 @@ export const NotificationBell = ({ user }) => {
       const termo = `"para":"${userLower}"`;
       const filtroFicha = encodeURIComponent(`contains(cr4a1_atividades, '${termo}')`);
       const filtroLista = encodeURIComponent(`contains(cr4a1_automacao, '${termo}')`);
-      const [resFichas, resListas] = await Promise.all([
+      const filtroNota = encodeURIComponent(`contains(cr4a1_conteudo, '${termo}')`);
+      const [resFichas, resListas, resNotas] = await Promise.all([
         fetch(`${API_PROXY}?table=cr4a1_fichas&$select=cr4a1_fichaid,cr4a1_atividades&$filter=${filtroFicha}`).then(r => r.ok ? r.json() : { value: [] }).catch(() => ({ value: [] })),
-        fetch(`${API_PROXY}?table=cr4a1_listas&$select=cr4a1_listaid,cr4a1_automacao&$filter=${filtroLista}`).then(r => r.ok ? r.json() : { value: [] }).catch(() => ({ value: [] }))
+        fetch(`${API_PROXY}?table=cr4a1_listas&$select=cr4a1_listaid,cr4a1_automacao&$filter=${filtroLista}`).then(r => r.ok ? r.json() : { value: [] }).catch(() => ({ value: [] })),
+        fetch(`${API_PROXY}?table=cr4a1_notas_kairoses&$select=cr4a1_notas_kairosid,cr4a1_conteudo&$filter=${filtroNota}`).then(r => r.ok ? r.json() : { value: [] }).catch(() => ({ value: [] }))
       ]);
 
       const coletadas = [];
@@ -85,6 +88,18 @@ export const NotificationBell = ({ user }) => {
           }
         }
       }
+      for (const nota of (resNotas.value || [])) {
+        let parsedConteudo = nota.cr4a1_conteudo;
+        if (typeof parsedConteudo === 'string') {
+          try { parsedConteudo = JSON.parse(parsedConteudo); } catch { parsedConteudo = []; }
+        }
+        const metaNota = extrairMetaConteudoNota(parsedConteudo);
+        for (const n of (metaNota.notificacoesInbox || [])) {
+          if (n && n.id && String(n.para || '').toLowerCase() === userLower) {
+            coletadas.push(n);
+          }
+        }
+      }
 
       // Dispara toast apenas para notificações recém-chegadas após a carga inicial
       if (!primeiraCargaRemotaRef.current) {
@@ -93,7 +108,7 @@ export const NotificationBell = ({ user }) => {
         for (const item of coletadas) {
           if (!vistasRemotasRef.current.has(item.id) && !lidasAtuais.has(item.id) && !ocultasAtuais.has(item.id)) {
             toast(item.mensagem || item.titulo, {
-              icon: item.tipo === 'subtask' ? '✅' : item.tipo === 'convite' ? '🎟️' : item.tipo === 'evento_proximo' ? '⏰' : '🔔',
+              icon: item.tipo === 'subtask' ? '✅' : item.tipo === 'convite' ? '🎟️' : item.tipo === 'compartilhamento' ? '🤝' : item.tipo === 'evento_proximo' ? '⏰' : '🔔',
               duration: 6000
             });
           }

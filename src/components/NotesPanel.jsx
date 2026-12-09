@@ -642,6 +642,7 @@ export const NotesPanel = ({
       user: src.user ?? src.cr4a1_user_login,
       user_login: src.user_login ?? src.cr4a1_user_login,
       compartilhamento: src.compartilhamento || {},
+      notificacoesInbox: src.notificacoesInbox || [],
 
       cr4a1_notas_kairosid: src.cr4a1_notas_kairosid,
       cr4a1_titulo: src.cr4a1_titulo,
@@ -904,13 +905,31 @@ export const NotesPanel = ({
   };
 
   const handleUpdateSharing = async (novoCompartilhamento) => {
-    const antigos = Object.keys(notaAberta?.compartilhamento || {});
-    const novos = Object.keys(novoCompartilhamento || {}).filter(u => !antigos.includes(u));
+    const antigos = Object.keys(notaAberta?.compartilhamento || {}).map(u => u.trim().toLowerCase());
+    const novos = Object.keys(novoCompartilhamento || {}).filter(u => !antigos.includes(u.trim().toLowerCase()));
 
+    let inboxAtualizada = notaAberta?.notificacoesInbox || [];
     if (novos.length > 0) {
+      const tituloNota = notaAberta?.cr4a1_titulo || 'Nota sem título';
+      const autorNome = allUsers?.find(u => String(u.cr4a1_username || '').toLowerCase() === currentUserLower)?.cr4a1_nome_exibicao || currentUserName;
+      const novasNotifs = novos
+        .filter(dest => String(dest).trim().toLowerCase() !== currentUserLower)
+        .map(dest => ({
+          id: `nota-share-${notaAberta?.cr4a1_notas_kairosid || 'nova'}-${String(dest).trim().toLowerCase()}-${Date.now()}`,
+          para: String(dest).trim().toLowerCase(),
+          destinatario: dest,
+          tipo: 'compartilhamento',
+          titulo: 'Nota Compartilhada',
+          mensagem: `${autorNome} compartilhou a nota "${tituloNota}" com você.`,
+          itemTitulo: tituloNota,
+          origem: 'Notas',
+          timestamp: new Date().toISOString()
+        }));
+      inboxAtualizada = [...inboxAtualizada, ...novasNotifs].slice(-20);
+
       notificarCompartilhamento({
         tipoItem: 'Nota',
-        itemTitulo: notaAberta?.cr4a1_titulo || 'Nota sem título',
+        itemTitulo: tituloNota,
         autor: currentUserName,
         destinatarios: novos,
         currentUser: currentUserName,
@@ -926,7 +945,8 @@ export const NotesPanel = ({
       if (!prev) return prev;
       const updated = {
         ...prev,
-        compartilhamento: novoCompartilhamento
+        compartilhamento: novoCompartilhamento,
+        notificacoesInbox: inboxAtualizada
       };
       if (draftStorageKey) {
         try { localStorage.setItem(draftStorageKey, JSON.stringify(updated)); } catch (e) { void e; }
@@ -935,7 +955,10 @@ export const NotesPanel = ({
     });
 
     if (notaAberta && notaAberta.cr4a1_notas_kairosid && !notaAberta.isNew) {
-      await updateNota(notaAberta.cr4a1_notas_kairosid, buildNotaPayload({ compartilhamento: novoCompartilhamento }));
+      await updateNota(
+        notaAberta.cr4a1_notas_kairosid,
+        buildNotaPayload({ compartilhamento: novoCompartilhamento, notificacoesInbox: inboxAtualizada })
+      );
     }
   };
 

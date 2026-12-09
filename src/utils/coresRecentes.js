@@ -112,7 +112,7 @@ export function adicionarCorRecenteNaFila(filaAtual = [], novaCorHex) {
  */
 export function extrairMetaConteudoNota(conteudoBruto, corExistente = '') {
   if (!Array.isArray(conteudoBruto)) {
-    return { corNota: normalizarHex(corExistente), fichaId: '', fichaTitulo: '', workspaceId: '', blocosLimpos: [] };
+    return { corNota: normalizarHex(corExistente), fichaId: '', fichaTitulo: '', workspaceId: '', notificacoesInbox: [], blocosLimpos: [] };
   }
   const blocoMeta = conteudoBruto.find(b => b && (b.type === '__meta__' || b.id === '__nota_meta__'));
   const blocosLimpos = conteudoBruto.filter(b => b && b.type !== '__meta__' && b.id !== '__nota_meta__');
@@ -120,7 +120,8 @@ export function extrairMetaConteudoNota(conteudoBruto, corExistente = '') {
   const fichaId = blocoMeta?.fichaId || '';
   const fichaTitulo = blocoMeta?.fichaTitulo || '';
   const workspaceId = blocoMeta?.workspaceId || '';
-  return { corNota, fichaId, fichaTitulo, workspaceId, blocosLimpos };
+  const notificacoesInbox = Array.isArray(blocoMeta?.notificacoesInbox) ? blocoMeta.notificacoesInbox : [];
+  return { corNota, fichaId, fichaTitulo, workspaceId, notificacoesInbox, blocosLimpos };
 }
 
 /**
@@ -132,6 +133,7 @@ export function empacotarMetaConteudoNota(blocos = [], corNota = '', metaExtra =
     b => b && b.type !== '__meta__' && b.id !== '__nota_meta__'
   );
   const hex = normalizarHex(corNota);
+  const inbox = Array.isArray(metaExtra?.notificacoesInbox) ? metaExtra.notificacoesInbox.slice(-20) : [];
   const metaObj = {
     id: '__nota_meta__',
     type: '__meta__',
@@ -139,8 +141,9 @@ export function empacotarMetaConteudoNota(blocos = [], corNota = '', metaExtra =
     ...(hex ? { cor: hex } : {}),
     ...(metaExtra?.fichaId ? { fichaId: metaExtra.fichaId } : {}),
     ...(metaExtra?.fichaTitulo ? { fichaTitulo: metaExtra.fichaTitulo } : {}),
-    ...(metaExtra?.workspaceId ? { workspaceId: metaExtra.workspaceId } : {})
+    ...(metaExtra?.workspaceId ? { workspaceId: metaExtra.workspaceId } : {}),
+    ...(inbox.length > 0 ? { notificacoesInbox: inbox } : {})
   };
-  if (!hex && !metaExtra?.fichaId && !metaExtra?.fichaTitulo) return limpos;
+  if (!hex && !metaExtra?.fichaId && !metaExtra?.fichaTitulo && inbox.length === 0) return limpos;
   return [metaObj, ...limpos];
 }

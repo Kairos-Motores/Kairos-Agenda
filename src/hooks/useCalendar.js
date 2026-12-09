@@ -844,12 +844,13 @@ export const useCalendar = () => {
                 return !nota.cr4a1_private || isAuthor || isShared;
             }).map(nota => {
                 const parsedConteudo = safeParseJson(nota.cr4a1_conteudo, []);
-                const { corNota, fichaId, fichaTitulo, blocosLimpos } = extrairMetaConteudoNota(parsedConteudo, nota.cr4a1_cor);
+                const { corNota, fichaId, fichaTitulo, notificacoesInbox, blocosLimpos } = extrairMetaConteudoNota(parsedConteudo, nota.cr4a1_cor);
                 return {
                     ...nota,
                     cr4a1_cor: corNota || '',
                     cr4a1_ficha_id: fichaId || '',
                     cr4a1_ficha_titulo: fichaTitulo || '',
+                    notificacoesInbox: notificacoesInbox || [],
                     compartilhamento: parseCompartilhamento(nota.cr4a1_privado),
                     cr4a1_conteudo: blocosLimpos,
                     cr4a1_arquivos: safeParseJson(nota.cr4a1_arquivos, [])
@@ -2166,13 +2167,15 @@ export const useCalendar = () => {
         const targetWorkspace = notaData.workspaceId || (workspaces[0]?.cr4a1_calendarios_workspacesid) || (activeWorkspaces[0]) || '';
         const rawConteudoArray = Array.isArray(notaData.conteudo) ? notaData.conteudo : (notaData.cr4a1_conteudo || []);
         const corNotaEscolhida = notaData.cor ?? notaData.cr4a1_cor ?? '';
-        const { corNota, fichaId, fichaTitulo, blocosLimpos: conteudoArray } = extrairMetaConteudoNota(rawConteudoArray, corNotaEscolhida);
+        const { corNota, fichaId, fichaTitulo, notificacoesInbox: metaInbox, blocosLimpos: conteudoArray } = extrairMetaConteudoNota(rawConteudoArray, corNotaEscolhida);
         const finalFichaId = notaData.fichaId ?? notaData.cr4a1_ficha_id ?? fichaId ?? '';
         const finalFichaTitulo = notaData.fichaTitulo ?? notaData.cr4a1_ficha_titulo ?? fichaTitulo ?? '';
+        const finalNotificacoesInbox = Array.isArray(notaData.notificacoesInbox) ? notaData.notificacoesInbox : (metaInbox || []);
         const conteudoComMeta = empacotarMetaConteudoNota(conteudoArray, corNota, {
             fichaId: finalFichaId,
             fichaTitulo: finalFichaTitulo,
-            workspaceId: targetWorkspace
+            workspaceId: targetWorkspace,
+            notificacoesInbox: finalNotificacoesInbox
         });
         const anexosArray = Array.isArray(notaData.anexos) ? notaData.anexos : (notaData.cr4a1_arquivos || []);
                 const compartilhamento = notaData.compartilhamento !== undefined
@@ -2190,6 +2193,7 @@ export const useCalendar = () => {
             cr4a1_cor: corNota || '',
             cr4a1_ficha_id: finalFichaId,
             cr4a1_ficha_titulo: finalFichaTitulo,
+            notificacoesInbox: finalNotificacoesInbox,
 
             cr4a1_privado: serializedPrivado,
             compartilhamento: compartilhamento,
@@ -2264,14 +2268,16 @@ export const useCalendar = () => {
         const corEscolhida = notaData.cor !== undefined
             ? notaData.cor
             : (notaData.cr4a1_cor !== undefined ? notaData.cr4a1_cor : (notaExistente?.cr4a1_cor || ''));
-        const { corNota, fichaId, fichaTitulo, blocosLimpos: conteudoArray } = extrairMetaConteudoNota(rawConteudoArray, corEscolhida);
+        const { corNota, fichaId, fichaTitulo, notificacoesInbox: inboxDoConteudo, blocosLimpos: conteudoArray } = extrairMetaConteudoNota(rawConteudoArray, corEscolhida);
         const finalFichaId = notaData.fichaId !== undefined ? notaData.fichaId : (notaData.cr4a1_ficha_id !== undefined ? notaData.cr4a1_ficha_id : (fichaId || notaExistente?.cr4a1_ficha_id || ''));
         const finalFichaTitulo = notaData.fichaTitulo !== undefined ? notaData.fichaTitulo : (notaData.cr4a1_ficha_titulo !== undefined ? notaData.cr4a1_ficha_titulo : (fichaTitulo || notaExistente?.cr4a1_ficha_titulo || ''));
+        const finalInbox = notaData.notificacoesInbox !== undefined ? notaData.notificacoesInbox : (inboxDoConteudo?.length ? inboxDoConteudo : (notaExistente?.notificacoesInbox || []));
         const targetWs = notaData.workspaceId || notaExistente?.cr4a1_workspace_id;
         const conteudoComMeta = empacotarMetaConteudoNota(conteudoArray, corNota, {
             fichaId: finalFichaId,
             fichaTitulo: finalFichaTitulo,
-            workspaceId: targetWs
+            workspaceId: targetWs,
+            notificacoesInbox: finalInbox
         });
         const compartilhamento = notaData.compartilhamento !== undefined
             ? parseCompartilhamento(notaData.compartilhamento)
@@ -2301,6 +2307,7 @@ export const useCalendar = () => {
                         cr4a1_cor: corNota || '',
                         cr4a1_ficha_id: finalFichaId,
                         cr4a1_ficha_titulo: finalFichaTitulo,
+                        notificacoesInbox: finalInbox,
                         compartilhamento: compartilhamento,
                         cr4a1_evento_id: payload.cr4a1_evento_id,
                         ...(payload.cr4a1_workspace_id ? { cr4a1_workspace_id: payload.cr4a1_workspace_id } : {}),
