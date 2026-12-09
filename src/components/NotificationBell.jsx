@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Bell, CheckCheck, Trash2, MessageSquare, Clock, Share2, ShieldCheck, CheckSquare, UserPlus } from 'lucide-react';
+import { Bell, CheckCheck, Trash2, MessageSquare, Clock, Share2, ShieldCheck, CheckSquare, UserPlus, Pencil } from 'lucide-react';
 import { Popover, PopoverTrigger, PopoverContent } from './ui/popover';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
@@ -17,6 +17,7 @@ const ICONES_TIPO = {
   mencao: <MessageSquare className="size-4 text-purple-500 shrink-0" />,
   evento_proximo: <Clock className="size-4 text-amber-500 shrink-0" />,
   compartilhamento: <Share2 className="size-4 text-emerald-500 shrink-0" />,
+  edicao: <Pencil className="size-4 text-sky-500 shrink-0" />,
   cogerente: <ShieldCheck className="size-4 text-blue-500 shrink-0" />,
   subtask: <CheckSquare className="size-4 text-amber-500 shrink-0" />,
   convite: <UserPlus className="size-4 text-blue-500 shrink-0" />,
@@ -108,7 +109,7 @@ export const NotificationBell = ({ user }) => {
         for (const item of coletadas) {
           if (!vistasRemotasRef.current.has(item.id) && !lidasAtuais.has(item.id) && !ocultasAtuais.has(item.id)) {
             toast(item.mensagem || item.titulo, {
-              icon: item.tipo === 'subtask' ? '✅' : item.tipo === 'convite' ? '🎟️' : item.tipo === 'compartilhamento' ? '🤝' : item.tipo === 'evento_proximo' ? '⏰' : '🔔',
+              icon: item.tipo === 'subtask' ? '✅' : item.tipo === 'convite' ? '🎟️' : item.tipo === 'compartilhamento' ? '🤝' : item.tipo === 'edicao' ? '📝' : item.tipo === 'evento_proximo' ? '⏰' : '🔔',
               duration: 6000
             });
           }

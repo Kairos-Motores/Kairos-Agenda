@@ -550,6 +550,82 @@ export const notificarCompartilhamento = async ({
 };
 
 /**
+ * LÓGICA 3B: Notificar quando uma nota compartilhada for alterada e salva manualmente
+ */
+export const notificarEdicaoNota = async ({
+  itemTitulo = '',
+  autor = '',
+  destinatarios = [],
+  currentUser = '',
+  detalhes = {},
+  allUsers = [],
+  enviarEmail = true,
+  enviarSistema = true
+}) => {
+  const autorInfo = resolverInfoDestinatario(currentUser, allUsers);
+  const autorNome = autorInfo.nomeExibicao || autor || currentUser;
+
+  const listaAlvos = Array.from(new Set(
+    destinatarios
+      .map(d => String(d || '').trim().toLowerCase())
+      .filter(d => d && d !== (currentUser || '').trim().toLowerCase())
+  ));
+
+  if (listaAlvos.length === 0) return;
+
+  const titulo = `${autorNome} atualizou a nota "${itemTitulo}"`;
+  const mensagem = `<strong>${autorNome}</strong> alterou e salvou a nota compartilhada <strong>"${itemTitulo}"</strong> no Kairós Agenda.`;
+  const pushTitle = '📝 Nota atualizada';
+  const pushBody = `${autorNome} alterou e salvou a nota "${itemTitulo}".`;
+
+  for (const dest of listaAlvos) {
+    const info = await resolverInfoDestinatarioCredenciais(dest, allUsers);
+    const pushTag = `edicao-nota-${info.username}-${itemTitulo}`;
+
+    if (enviarSistema) {
+      salvarNotificacaoNoApp({
+        destinatario: info.username,
+        tipo: 'edicao',
+        titulo: 'Nota Atualizada',
+        mensagem: pushBody,
+        itemTitulo,
+        origem: 'Nota'
+      });
+
+      enviarAlertaPush({
+        usuarios: [info.username],
+        title: pushTitle,
+        body: pushBody,
+        url: '/',
+        tag: pushTag
+      });
+      dispararNotificacaoDispositivo({
+        title: pushTitle,
+        body: pushBody,
+        tag: pushTag,
+        destinatario: info.username
+      });
+    }
+
+    if (!enviarEmail || !info.email) continue;
+
+    await enviarAlertaEmail({
+      usuarios: [info.username],
+      destinatarios: [info.email],
+      tipo: 'compartilhamento',
+      titulo,
+      mensagem,
+      autor: autorNome,
+      detalhes: {
+        origem: 'Nota',
+        itemTitulo,
+        ...detalhes
+      }
+    });
+  }
+};
+
+/**
  * LÓGICA 4: Notificar quando alguém for adicionado como co-gerente
  */
 export const notificarCoGerencia = async ({

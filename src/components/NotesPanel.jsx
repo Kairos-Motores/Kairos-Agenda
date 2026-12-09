@@ -1,7 +1,7 @@
-import { notificarMencoes, notificarCompartilhamento } from '../utils/alertas';
+import { notificarMencoes, notificarCompartilhamento, notificarEdicaoNota } from '../utils/alertas';
 import { SearchField } from './ui/search-field';
 import { matchesSearch } from '../utils/search';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { toast } from 'react-hot-toast';
 import { formatDistanceToNow, format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -438,6 +438,7 @@ export const NotesPanel = ({
   onNavegarParaFicha
 }) => {
   const [notaAberta, setNotaAberta] = useState(null);
+  const edicaoSnapshotRef = useRef(null);
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [autosaveStatus, setAutosaveStatus] = useState(null); // 'saving' | 'saved' | null
@@ -564,6 +565,12 @@ export const NotesPanel = ({
 
   const availableWorkspaces = workspaces.filter(ws => activeWorkspaces.includes(ws.cr4a1_calendarios_workspacesid));
 
+  const gerarSnapshotNota = (n) => JSON.stringify({
+    titulo: n?.cr4a1_titulo || '',
+    conteudo: (n?.cr4a1_conteudo || []).map(b => ({ id: b.id, type: b.type, value: b.value || '', checked: !!b.checked })),
+    anexos: n?.cr4a1_arquivos || []
+  });
+
   const openNota = (nota) => {
     const draftKey = `kairos_draft_note_${nota.cr4a1_notas_kairosid}`;
     let notaToOpen = { ...nota, isNew: false, compartilhamento: nota.compartilhamento || {} };
@@ -577,11 +584,13 @@ export const NotesPanel = ({
         }
       }
     } catch (e) { void e; }
+    edicaoSnapshotRef.current = gerarSnapshotNota(nota);
     setNotaAberta(notaToOpen);
     setIsEditing(false);
   };
 
   const createNewNota = () => {
+    edicaoSnapshotRef.current = null;
     const defaultWorkspace = (activeWorkspaces && activeWorkspaces[0]) || (workspaces && workspaces[0]?.cr4a1_calendarios_workspacesid) || '';
     let initialNota = {
       cr4a1_notas_kairosid: crypto.randomUUID(),
@@ -1009,9 +1018,10 @@ export const NotesPanel = ({
     } else {
       setIsSaving(true);
     }
-    const data = buildNotaPayload();
+    let data = buildNotaPayload();
+    const snapshotAtual = gerarSnapshotNota(notaAberta);
 
-    // Notifica mencões com @usuario adicionadas nesta nota apenas em salvamento manual ou conclusão
+    // Notifica mencões com @usuario e alteração de nota compartilhada apenas em salvamento manual ou conclusão
     if (!isAutosave) {
       const textoCompletoNovo = `${notaAberta.cr4a1_titulo || ''}\n${(notaAberta.cr4a1_conteudo || []).map(b => b.value || '').join('\n')}`;
       const notaOriginal = notas.find(n => n.cr4a1_notas_kairosid === notaAberta.cr4a1_notas_kairosid || n.cr4a1_id_da_nota === notaAberta.cr4a1_notas_kairosid);
@@ -1027,6 +1037,51 @@ export const NotesPanel = ({
         allUsers,
         workspace: workspaces?.find(w => w.cr4a1_calendarios_workspacesid === notaAberta.cr4a1_workspace_id)?.cr4a1_nome || ''
       });
+
+      const houveAlteracao = !notaAberta.isNew && edicaoSnapshotRef.current && snapshotAtual !== edicaoSnapshotRef.current;
+      const compartilhados = Object.keys(notaAberta.compartilhamento || {});
+      if (houveAlteracao && compartilhados.length > 0) {
+        const todosEnvolvidos = [notaAberta.cr4a1_user_login, ...compartilhados].filter(Boolean);
+        const vistos = new Set([currentUserLower]);
+        const destinatariosUnicos = [];
+        for (const u of todosEnvolvidos) {
+          const lower = String(u).trim().toLowerCase();
+          if (lower && !vistos.has(lower)) {
+            vistos.add(lower);
+            destinatariosUnicos.push(u);
+          }
+        }
+
+        if (destinatariosUnicos.length > 0) {
+          const tituloNota = notaAberta.cr4a1_titulo || 'Nota sem título';
+          const autorNome = allUsers?.find(u => String(u.cr4a1_username || '').toLowerCase() === currentUserLower)?.cr4a1_nome_exibicao || currentUserName;
+          const novasNotifs = destinatariosUnicos.map(dest => ({
+            id: `nota-edit-${notaAberta.cr4a1_notas_kairosid}-${String(dest).trim().toLowerCase()}-${Date.now()}`,
+            para: String(dest).trim().toLowerCase(),
+            destinatario: dest,
+            tipo: 'edicao',
+            titulo: 'Nota Atualizada',
+            mensagem: `${autorNome} alterou e salvou a nota "${tituloNota}".`,
+            itemTitulo: tituloNota,
+            origem: 'Notas',
+            timestamp: new Date().toISOString()
+          }));
+          const inboxAtualizada = [...(notaAberta.notificacoesInbox || []), ...novasNotifs].slice(-20);
+          data = buildNotaPayload({ notificacoesInbox: inboxAtualizada });
+          setNotaAberta(prev => prev ? ({ ...prev, notificacoesInbox: inboxAtualizada }) : prev);
+
+          notificarEdicaoNota({
+            itemTitulo: tituloNota,
+            autor: currentUserName,
+            destinatarios: destinatariosUnicos,
+            currentUser: currentUserName,
+            allUsers,
+            detalhes: {
+              workspace: workspaces?.find(w => w.cr4a1_calendarios_workspacesid === notaAberta.cr4a1_workspace_id)?.cr4a1_nome || ''
+            }
+          });
+        }
+      }
     }
 
     let idGerado = null;
@@ -1047,6 +1102,7 @@ export const NotesPanel = ({
         setAutosaveStatus('saved');
         setTimeout(() => setAutosaveStatus(null), 3500);
       } else {
+        edicaoSnapshotRef.current = snapshotAtual;
         if (stayInEditing) {
           toast.success('Nota salva!', { icon: '💾' });
         } else {
