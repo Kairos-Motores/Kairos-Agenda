@@ -108,7 +108,7 @@ function App() {
     gerarLinkAgendamento, confirmarVisita, recusarVisita,
     googleEvents = [], fetchGoogleEvents, disconnectGoogleCalendar,
     appRoles = [], availableRoles = [], addAppRole, renameAppRole, deleteAppRole,
-    notas = [], addNota, updateNota, deleteNota,
+    notas = [], fetchNotas, addNota, updateNota, deleteNota,
     biPermissoes = [], upsertBiPermission, resetBiPermission,
     isOnline, isSyncing, syncPendingQueue, pendingSyncCount = 0
   } = useCalendar();
@@ -2290,6 +2290,7 @@ function App() {
                 <React.Suspense fallback={null}>
                   <NotesPanel
                     notas={notas || []}
+                    fetchNotas={fetchNotas}
                     eventos={events || []}
                     addNota={addNota}
                     updateNota={updateNota}

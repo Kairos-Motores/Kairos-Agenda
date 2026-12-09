@@ -2792,7 +2792,7 @@ export const useCalendar = () => {
         addSsmaIndicador, updateSsmaIndicador, deleteSsmaIndicador,
         ssmaRecorrencias, addSsmaRecorrencia, updateSsmaRecorrencia, deleteSsmaRecorrencia,
         appRoles, availableRoles, addAppRole, renameAppRole, deleteAppRole,
-        notas: notasComPendentes, addNota, updateNota, deleteNota,
+        notas: notasComPendentes, fetchNotas, addNota, updateNota, deleteNota,
         biPermissoes, upsertBiPermission, resetBiPermission,
         next: () => setCurrentDate(addMonths(currentDate, 1)), prev: () => setCurrentDate(subMonths(currentDate, 1))
     };

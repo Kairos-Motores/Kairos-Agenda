@@ -190,6 +190,20 @@ const CompartilharNotaDialog = ({
     setNovaPermissao('leitura');
   };
 
+  const handleConcluir = () => {
+    if (novoUsuario) {
+      const updated = {
+        ...compartilhamento,
+        [novoUsuario]: novaPermissao
+      };
+      onUpdateSharing(updated);
+      toast.success(`Usuário @${novoUsuario} vinculado com sucesso!`);
+      setNovoUsuario('');
+      setNovaPermissao('leitura');
+    }
+    onClose();
+  };
+
   const handleRemoverUser = (login) => {
     const updated = { ...compartilhamento };
     delete updated[login];
@@ -393,8 +407,8 @@ const CompartilharNotaDialog = ({
         </div>
 
         <DialogFooter>
-          <Button onClick={onClose} variant="default" size="sm" style={{ background: '#f57c00' }}>
-            Concluído
+          <Button type="button" onClick={handleConcluir} variant="default" size="sm" style={{ background: '#f57c00' }}>
+            {novoUsuario ? 'Vincular e Concluir' : 'Concluído'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -407,6 +421,7 @@ const CompartilharNotaDialog = ({
 // ============================================================================
 export const NotesPanel = ({
   notas = [],
+  fetchNotas,
   eventos = [],
   addNota,
   updateNota,
@@ -447,6 +462,11 @@ export const NotesPanel = ({
   const [buscaFichaParaVincular, setBuscaFichaParaVincular] = useState('');
   const [fichasParaVincular, setFichasParaVincular] = useState([]);
   const [carregandoFichasParaVincular, setCarregandoFichasParaVincular] = useState(false);
+
+  // Atualiza notas da nuvem ao abrir o painel para exibir compartilhamentos recentes
+  useEffect(() => {
+    fetchNotas?.();
+  }, [fetchNotas]);
 
   // Se receber notaIdParaAbrir de fora (ex.: clicado dentro de uma ficha do Trello)
   useEffect(() => {
@@ -959,6 +979,21 @@ export const NotesPanel = ({
         notaAberta.cr4a1_notas_kairosid,
         buildNotaPayload({ compartilhamento: novoCompartilhamento, notificacoesInbox: inboxAtualizada })
       );
+    } else if (notaAberta?.isNew && addNota) {
+      const payload = buildNotaPayload({
+        compartilhamento: novoCompartilhamento,
+        notificacoesInbox: inboxAtualizada,
+        titulo: notaAberta.cr4a1_titulo || 'Nota sem título'
+      });
+      const idGerado = await addNota(payload);
+      if (idGerado) {
+        setNotaAberta(prev => prev ? ({
+          ...prev,
+          isNew: false,
+          cr4a1_notas_kairosid: idGerado,
+          cr4a1_titulo: prev.cr4a1_titulo || 'Nota sem título'
+        }) : prev);
+      }
     }
   };
 
@@ -1847,7 +1882,7 @@ export const NotesPanel = ({
                 onClick={() => setShareFilter('mine')}
                 className={`rounded-full px-3 py-1 font-semibold transition-colors ${shareFilter === 'mine' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
               >
-                Minhas ({activeNotas.filter(n => n.cr4a1_user_login === currentUserName).length})
+                Minhas ({activeNotas.filter(n => String(n.cr4a1_user_login || '').trim().toLowerCase() === currentUserLower).length})
               </button>
               <button
                 type="button"
@@ -1855,7 +1890,7 @@ export const NotesPanel = ({
                 className={`flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold transition-colors ${shareFilter === 'shared' ? 'bg-card text-[#f57c00] shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
               >
                 <Users className="size-3" />
-                Compartilhadas ({activeNotas.filter(n => (n.compartilhamento && n.compartilhamento[currentUserName]) || (n.cr4a1_user_login === currentUserName && Object.keys(n.compartilhamento || {}).length > 0)).length})
+                Compartilhadas ({activeNotas.filter(n => isNotaSharedWithMe(n) || (String(n.cr4a1_user_login || '').trim().toLowerCase() === currentUserLower && Object.keys(n.compartilhamento || {}).length > 0)).length})
               </button>
             </div>
           </div>
@@ -1916,9 +1951,10 @@ export const NotesPanel = ({
             const criadaEm = formatarDataCriacao(nota.createdon);
             const blocoPreview = nota.cr4a1_conteudo?.find(b => b.type === 'text' || b.type === 'todo');
             const textoPreview = blocoPreview ? (blocoPreview.type === 'text' ? htmlParaTexto(blocoPreview.value) : blocoPreview.value) : '';
-            const isNoteAuthor = nota.cr4a1_user_login === currentUserName;
+            const isNoteAuthor = String(nota.cr4a1_user_login || '').trim().toLowerCase() === currentUserLower;
             const sharedCount = Object.keys(nota.compartilhamento || {}).length;
-            const sharedWithMePerm = nota.compartilhamento?.[currentUserName];
+            const sharedKey = Object.keys(nota.compartilhamento || {}).find(k => k.trim().toLowerCase() === currentUserLower);
+            const sharedWithMePerm = sharedKey ? nota.compartilhamento[sharedKey] : undefined;
 
             return (
               <div
