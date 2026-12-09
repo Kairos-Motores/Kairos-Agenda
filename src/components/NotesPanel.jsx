@@ -513,10 +513,14 @@ export const NotesPanel = ({
   const getWorkspaceColor = (wsId) => workspaces.find(w => w.cr4a1_calendarios_workspacesid === wsId)?.cr4a1_cor_hex || '#f57c00';
 
   // Lógica de Privacidade, Compartilhamento, Workspace e Filtro de Evento
+  const currentUserLower = String(currentUserName || '').trim().toLowerCase();
+  const isNotaSharedWithMe = (n) =>
+    Boolean(n?.compartilhamento && currentUserLower && Object.keys(n.compartilhamento).some(k => k.trim().toLowerCase() === currentUserLower));
+
   const activeNotas = notas.filter(n => {
     if (eventId && n.cr4a1_evento_id !== eventId) return false;
     const isInWorkspace = activeWorkspaces.includes(n.cr4a1_workspace_id);
-    if (!isInWorkspace) return false;
+    if (!isInWorkspace && !isNotaSharedWithMe(n)) return false;
 
     return canUserViewNota(n, currentUserName);
   });
@@ -526,12 +530,13 @@ export const NotesPanel = ({
     const matchesWorkspace = !selectedWorkspaceFilter || n.cr4a1_workspace_id === selectedWorkspaceFilter;
     if (!matchesQuery || !matchesWorkspace) return false;
 
+    const isAuthor = String(n.cr4a1_user_login || '').trim().toLowerCase() === currentUserLower;
     if (shareFilter === 'mine') {
-      return n.cr4a1_user_login === currentUserName;
+      return isAuthor;
     }
     if (shareFilter === 'shared') {
-      const isSharedWithMe = Boolean(n.compartilhamento && n.compartilhamento[currentUserName]);
-      const isSharedByMe = n.cr4a1_user_login === currentUserName && Object.keys(n.compartilhamento || {}).length > 0;
+      const isSharedWithMe = isNotaSharedWithMe(n);
+      const isSharedByMe = isAuthor && Object.keys(n.compartilhamento || {}).length > 0;
       return isSharedWithMe || isSharedByMe;
     }
     return true;

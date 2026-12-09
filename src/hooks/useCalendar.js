@@ -818,7 +818,11 @@ export const useCalendar = () => {
         };
 
         try {
-            const wsFilter = currentWorkspaces.map(w => `cr4a1_workspace_id eq '${w.cr4a1_calendarios_workspacesid}'`).join(' or ');
+            const userLower = String(user || '').trim().toLowerCase();
+            const userVariants = Array.from(new Set([user, userLower, user?.toUpperCase()].filter(Boolean)));
+            const wsClauses = currentWorkspaces.map(w => `cr4a1_workspace_id eq '${w.cr4a1_calendarios_workspacesid}'`);
+            const shareClauses = userVariants.map(u => `contains(cr4a1_privado, '${u}')`);
+            const wsFilter = [...wsClauses, ...shareClauses].join(' or ');
             const response = await fetch(`${API_PROXY}?table=cr4a1_notas_kairoses`, {
                 headers: {
                     'x-dataverse-filter': wsFilter
@@ -835,8 +839,8 @@ export const useCalendar = () => {
             // Regra de privacidade e parsing resiliente
             const notasFiltradas = rawNotas.filter(nota => {
                 const compartilhamento = parseCompartilhamento(nota.cr4a1_privado);
-                const isAuthor = nota.cr4a1_user_login === user;
-                const isShared = Boolean(compartilhamento && compartilhamento[user]);
+                const isAuthor = String(nota.cr4a1_user_login || '').trim().toLowerCase() === userLower;
+                const isShared = Object.keys(compartilhamento || {}).some(k => k.trim().toLowerCase() === userLower);
                 return !nota.cr4a1_private || isAuthor || isShared;
             }).map(nota => {
                 const parsedConteudo = safeParseJson(nota.cr4a1_conteudo, []);
