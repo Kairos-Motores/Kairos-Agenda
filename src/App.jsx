@@ -1253,7 +1253,7 @@ function App() {
     {
       id: 'nav-modes',
       title: 'Troque de área',
-      description: 'Alterne entre Agenda, Notas, Painéis BI, Tarefas e Visitas por aqui. As Notas funcionam como um hub de checklists e anotações do time.',
+      description: 'Alterne entre Agenda, Notas, Painéis BI, Visitas e Fichas por aqui. As Notas funcionam como um hub de checklists e anotações do time.',
       getTarget: () => {
         const desktopNav = document.querySelector('[data-tutorial="nav-modes-desktop"]');
         if (desktopNav && desktopNav.getBoundingClientRect().width > 0) return desktopNav;
@@ -1313,8 +1313,6 @@ function App() {
       { id: 'cmd-area-notas', label: 'Abrir Notas', icon: 'description', onSelect: () => setAppMode('notas') },
       { id: 'cmd-area-bi', label: 'Abrir Painéis BI', icon: 'bar_chart', onSelect: () => setAppMode('bi') },
       { id: 'cmd-area-trello', label: 'Abrir Fichas (Trello)', icon: 'view_kanban', onSelect: () => setAppMode('trello') },
-      ...((hasRole('DIRETORIA') || hasRole('ADMIN') || hasRole('COORD') || hasRole('SECRETARIA') || hasRole('RH'))
-        ? [{ id: 'cmd-area-tarefas', label: 'Abrir Tarefas', icon: 'assignment', onSelect: () => setAppMode('tasks') }] : []),
       ...((hasRole('COMERCIAL') || hasRole('COORD COMERCIAL') || hasRole('ADMIN'))
         ? [{ id: 'cmd-area-visitas', label: 'Abrir Visitas', icon: 'location_on', onSelect: () => setAppMode('visitas') }] : []),
       ...((hasRole('ADMIN') || hasRole('SECRETARIA'))
@@ -1413,16 +1411,6 @@ function App() {
               }}>
                 <span className="material-symbols-rounded">description</span> Notas
               </button>
-
-              {(hasRole('DIRETORIA') || hasRole('ADMIN') || hasRole('COORD') || hasRole('SECRETARIA') || hasRole('RH')) && (
-                <button onClick={() => { setAppMode('tasks'); setIsSidebarOpen(false); }} className="nav-pill boing-effect" style={{
-                  justifyContent: 'flex-start', gap: '12px', width: '100%', padding: '14px', borderRadius: '100px', border: 'none', cursor: 'pointer',
-                  backgroundColor: appMode === 'tasks' ? 'var(--bg-tertiary)' : 'transparent',
-                  color: appMode === 'tasks' ? 'var(--text-accent)' : 'var(--text-primary)'
-                }}>
-                  <span className="material-symbols-rounded">assignment</span> Tarefas
-                </button>
-              )}
 
               {(hasRole('COMERCIAL') || hasRole('COORD COMERCIAL') || hasRole('ADMIN')) && (
                 <button onClick={() => { setAppMode('visitas'); setIsSidebarOpen(false); }} className="nav-pill boing-effect" style={{
@@ -2534,9 +2522,6 @@ function App() {
             <RailItem active={appMode === 'calendar'} onClick={() => setAppMode('calendar')} icon="calendar_month" title="Agenda" activeBg="var(--bg-tertiary)" activeColor="var(--text-accent)" />
             <RailItem active={appMode === 'notas'} onClick={() => setAppMode('notas')} icon="description" title="Notas" activeBg="#ffe0b2" activeColor="#f57c00" />
             <RailItem active={appMode === 'bi'} onClick={() => setAppMode('bi')} icon="bar_chart" title="Painéis BI" activeBg="#fff3e0" activeColor="#f57c00" />
-            {(hasRole('DIRETORIA') || hasRole('ADMIN') || hasRole('COORD') || hasRole('SECRETARIA') || hasRole('RH')) && (
-              <RailItem active={appMode === 'tasks'} onClick={() => setAppMode('tasks')} icon="assignment" title="Tarefas" activeBg="var(--bg-tertiary)" activeColor="var(--text-accent)" />
-            )}
             {(hasRole('COMERCIAL') || hasRole('COORD COMERCIAL') || hasRole('ADMIN')) && (
               <RailItem active={appMode === 'visitas'} onClick={() => setAppMode('visitas')} icon="location_on" title="Visitas" activeBg="#fff3e0" activeColor="#f57c00" />
             )}
