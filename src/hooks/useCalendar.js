@@ -20,6 +20,16 @@ import {
     empacotarMetaConteudoNota
 } from '../utils/coresRecentes';
 import { deduplicarEventosAgenda } from '../utils/fichas';
+import {
+    fetchAtividadesHubAdm,
+    mapearAtividadeHubParaEventoAgenda,
+    usuarioPodeVerEntregaHub,
+    deveNotificarPrazoHub,
+    obterPrazoEfetivoHub,
+    resolverUsuarioAgendaParaHub,
+    normalizarStatusHub
+} from '../utils/hubIndicadores';
+import { salvarNotificacaoNoApp } from '../utils/alertas';
 
 const API_PROXY = '/api/dataverse-proxy';
 
@@ -903,6 +913,68 @@ export const useCalendar = () => {
         }
     }, [user, fetchUsers, fetchEventTypes, fetchWorkspaces, fetchDadosComerciais, fetchSsmaDados, fetchBiPermissoes, fetchAppRoles]);
 
+    const [hubAtividades, setHubAtividades] = useState([]);
+    useEffect(() => {
+        if (!user) { setHubAtividades([]); return; }
+        let cancelado = false;
+        const carregar = () => {
+            fetchAtividadesHubAdm().then(dados => {
+                if (!cancelado) setHubAtividades(dados);
+            });
+        };
+        carregar();
+        const intervalo = setInterval(carregar, 60000);
+        return () => { cancelado = true; clearInterval(intervalo); };
+    }, [user]);
+
+    // Alertas locais no sininho e toast para entregas do Hub Kairós pendentes/reprovadas do usuário
+    const hubNotificadosRef = useRef(new Set());
+    useEffect(() => {
+        if (!user || hubAtividades.length === 0) return;
+        const userLower = String(user).trim().toLowerCase();
+        const hoje = format(new Date(), 'yyyy-MM-dd');
+        const em2Dias = format(addDays(new Date(), 2), 'yyyy-MM-dd');
+
+        for (const a of hubAtividades) {
+            if (!deveNotificarPrazoHub(a)) continue;
+            const { loginMatch } = resolverUsuarioAgendaParaHub(a, allUsers);
+            if (String(loginMatch || '').trim().toLowerCase() !== userLower) continue;
+
+            const prazo = obterPrazoEfetivoHub(a);
+            if (!prazo || prazo > em2Dias) continue;
+
+            const status = normalizarStatusHub(a.cr4a1_status);
+            const chave = `hub-alerta-${a.cr4a1_ind_atividadeid}-${status}-${prazo}`;
+            if (hubNotificadosRef.current.has(chave)) continue;
+            hubNotificadosRef.current.add(chave);
+
+            const jaAvisado = (() => {
+                try {
+                    const vistos = JSON.parse(localStorage.getItem('kairos_hub_alertas_vistos') || '[]');
+                    if (vistos.includes(chave)) return true;
+                    localStorage.setItem('kairos_hub_alertas_vistos', JSON.stringify([...vistos, chave].slice(-200)));
+                    return false;
+                } catch { return false; }
+            })();
+            if (jaAvisado) continue;
+
+            const tituloItem = a.cr4a1_tema || a.cr4a1_tipo || 'Indicador Hub';
+            const prefixo = status === 'Reprovado'
+                ? 'Entrega reprovada no Hub'
+                : (prazo < hoje ? 'Entrega atrasada no Hub' : prazo === hoje ? 'Entrega vence hoje no Hub' : 'Entrega próxima no Hub');
+
+            salvarNotificacaoNoApp({
+                destinatario: user,
+                tipo: 'evento_proximo',
+                titulo: prefixo,
+                mensagem: `${prefixo}: "${tituloItem}" (prazo ${prazo.split('-').reverse().join('/')}).`,
+                itemTitulo: tituloItem,
+                origem: 'Hub Kairós'
+            });
+            toast(`${prefixo}: ${tituloItem}`, { icon: status === 'Reprovado' ? '⚠️' : '📊', duration: 6000 });
+        }
+    }, [user, hubAtividades, allUsers]);
+
     useEffect(() => {
         if (user && workspaces.length > 0) {
             fetchEvents();
@@ -996,7 +1068,7 @@ export const useCalendar = () => {
         const wsMap = new Map(workspaces.map(w => [w.cr4a1_calendarios_workspacesid, w]));
         const virtualConvidadosAtivo = activeWorkspaces.includes('__espaco_convidados__');
 
-        return events.filter(event => {
+        const eventosNormais = events.filter(event => {
             if (!event.cr4a1_workspace_id) {
                 // Eventos sem workspace específico são exibidos se o usuário tiver acesso
                 return !event.cr4a1_privado || isAssignedTo(event.cr4a1_user_login, user);
@@ -1019,7 +1091,21 @@ export const useCalendar = () => {
             const matchesType = filters.types.length === 0 || filters.types.includes(event.cr4a1_tipo);
             return matchesText && matchesUser && matchesType;
         });
-    }, [events, filters, activeWorkspaces, workspaces, user]);
+
+        const eventosHub = hubAtividades
+            .filter(a => usuarioPodeVerEntregaHub(a, { currentUserLogin: user, userRole, allUsers }))
+            .map(a => mapearAtividadeHubParaEventoAgenda(a, allUsers))
+            .filter(Boolean)
+            .filter(ev => {
+                if (!activeWorkspaces.includes(ev.cr4a1_workspace_id)) return false;
+                const matchesText = !filters.text || matchesSearch(ev.cr4a1_titulo, filters.text) || matchesSearch(ev.cr4a1_descricao, filters.text);
+                const matchesUser = filters.users.length === 0 || parseAssignees(ev.cr4a1_user_login).some(u => filters.users.includes(u));
+                const matchesType = filters.types.length === 0;
+                return matchesText && matchesUser && matchesType;
+            });
+
+        return [...eventosNormais, ...eventosHub];
+    }, [events, hubAtividades, filters, activeWorkspaces, workspaces, user, userRole, allUsers]);
 
     const toggleWorkspaceFilter = (wsId) => {
         setActiveWorkspaces(prev => {

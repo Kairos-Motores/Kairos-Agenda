@@ -287,7 +287,7 @@ export const EventDetailModal = ({ event, sourceRect, allUsers = [], eventTypes 
           </div>
 
           <div style={{ display: 'flex', gap: '10px', marginTop: isMobile ? '18px' : '28px' }}>
-            {onDelete && !event.isExternal && (
+            {onDelete && !event.isExternal && !event._origemHub && (
               <Button
                 type="button"
                 variant="outline"
@@ -299,9 +299,19 @@ export const EventDetailModal = ({ event, sourceRect, allUsers = [], eventTypes 
               </Button>
             )}
             <Button onClick={handleClose} variant="secondary" className="flex-1">Fechar</Button>
-            <Button onClick={() => onEdit(event)} className="flex-1">
-              <Pencil className="size-[18px]" /> Editar
-            </Button>
+            {event._origemHub ? (
+              <Button
+                type="button"
+                onClick={() => window.open(event.hubUrl || 'https://hub.kairosmotores.com', '_blank', 'noopener,noreferrer')}
+                className="flex-1 gap-1.5"
+              >
+                <ExternalLink className="size-[17px]" /> Abrir no Hub Kairós
+              </Button>
+            ) : (
+              <Button onClick={() => onEdit(event)} className="flex-1">
+                <Pencil className="size-[18px]" /> Editar
+              </Button>
+            )}
           </div>
           </div>
         </div>

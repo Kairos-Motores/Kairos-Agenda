@@ -85,6 +85,14 @@ import { TrelloTabelaView, TrelloCronogramaView, TrelloPainelView } from './Trel
 import { stickers } from '../constants/stickers';
 import { WORKSPACE_COORD_ROLES } from '../config/roleWorkspaceMap';
 import { useConfirm } from '../hooks/useConfirm';
+import {
+  SETORES_HUB_GELADEIRA,
+  obterSetoresDoWorkspace,
+  obterUrlSetorHub,
+  fetchAtividadesHubAdm,
+  usuarioPodeVerEntregaHub,
+  mapearAtividadeHubParaFicha
+} from '../utils/hubIndicadores';
 
 const obterMetaPadrao = () => {
   try {
@@ -95,6 +103,7 @@ const obterMetaPadrao = () => {
 
 const API_PROXY = '/api/dataverse-proxy';
 export const VIRTUAL_WORKSPACE_CONVIDADOS_ID = '__espaco_convidados__';
+export const VIRTUAL_WORKSPACE_GELADEIRA_ID = '__hub_geladeira__';
 const q = (valor) => encodeURIComponent(valor);
 const comData = (ficha) => !!ficha.cr4a1_data_inicio;
 // A lista padrão "A Fazer" deve ser ocultada do módulo de Fichas (sem apagar eventos da Agenda)
@@ -454,6 +463,8 @@ export const TrelloPanel = ({
     };
   }, [fichasFontCss, fonteUsuarioFichas]);
   const [filtrosAberto, setFiltrosAberto] = useState(false);
+  const [hubAtividades, setHubAtividades] = useState([]);
+  const [fichaHubAberta, setFichaHubAberta] = useState(null);
   const [anexoCardPreview, setAnexoCardPreview] = useState(null);
   const [minhasFichasAberto, setMinhasFichasAberto] = useState(false);
   const [minhasFichas, setMinhasFichas] = useState([]);
@@ -581,12 +592,22 @@ export const TrelloPanel = ({
 
   const todasOpcoes = useMemo(() => {
     const vistos = new Set();
-    return [...workspaces, ...workspacesExtras].filter(w => {
+    const base = [...workspaces, ...workspacesExtras];
+    if (isAdmin) {
+      base.push({
+        cr4a1_calendarios_workspacesid: VIRTUAL_WORKSPACE_GELADEIRA_ID,
+        cr4a1_nome: 'Geladeira • Hub Kairós',
+        cr4a1_cor_hex: '#475569',
+        _virtual: true,
+        _hubGeladeira: true
+      });
+    }
+    return base.filter(w => {
       if (vistos.has(w.cr4a1_calendarios_workspacesid)) return false;
       vistos.add(w.cr4a1_calendarios_workspacesid);
       return true;
     });
-  }, [workspaces, workspacesExtras]);
+  }, [workspaces, workspacesExtras, isAdmin]);
 
   // O workspace lembrado (localStorage) pode ter ficado inválido (ex.: perdeu acesso) — nesse
   // caso cai pro padrão (primeira opção disponível) assim que as opções terminam de carregar.
@@ -948,6 +969,20 @@ export const TrelloPanel = ({
         return;
       }
 
+      if (workspaceId === VIRTUAL_WORKSPACE_GELADEIRA_ID) {
+        if (!cancelado) {
+          setListas([]);
+          setFichas([]);
+          setQuadro({
+            cr4a1_nome: 'Geladeira • Hub Kairós',
+            cr4a1_workspace_id: VIRTUAL_WORKSPACE_GELADEIRA_ID,
+            _virtual: true
+          });
+          setEtiquetas([]);
+        }
+        return;
+      }
+
       // === CARREGAMENTO NORMAL DE WORKSPACE ESPECÍFICO ===
       const filtro = q(`cr4a1_workspace_id eq '${workspaceId}'`);
       Promise.all([
@@ -970,6 +1005,61 @@ export const TrelloPanel = ({
     const intervalo = setInterval(carregar, TRELLO_POLL_MS);
     return () => { cancelado = true; clearInterval(intervalo); };
   }, [workspaceId, versao, user, todasOpcoes]);
+
+  // Carrega e mantém sincronizadas as entregas do Hub Kairós (Indicadores Administrativo)
+  useEffect(() => {
+    let cancelado = false;
+    const carregarHub = () => {
+      fetchAtividadesHubAdm().then((dados) => {
+        if (!cancelado) setHubAtividades(dados);
+      });
+    };
+    carregarHub();
+    const intervaloHub = setInterval(carregarHub, TRELLO_POLL_MS * 3);
+    return () => { cancelado = true; clearInterval(intervaloHub); };
+  }, [versao]);
+
+  const userRoleEfetiva = currentUser?.cr4a1_role || (isAdmin ? 'ADMIN' : '');
+
+  const { hubListasVirtuais, hubFichasVirtuais } = useMemo(() => {
+    if (!workspaceId || workspaceId === VIRTUAL_WORKSPACE_CONVIDADOS_ID) {
+      return { hubListasVirtuais: [], hubFichasVirtuais: [] };
+    }
+
+    let setoresAlvo = [];
+    if (workspaceId === VIRTUAL_WORKSPACE_GELADEIRA_ID) {
+      if (!isAdmin) return { hubListasVirtuais: [], hubFichasVirtuais: [] };
+      setoresAlvo = SETORES_HUB_GELADEIRA;
+    } else {
+      setoresAlvo = obterSetoresDoWorkspace(workspaceId);
+    }
+
+    if (setoresAlvo.length === 0) {
+      return { hubListasVirtuais: [], hubFichasVirtuais: [] };
+    }
+
+    const setoresSet = new Set(setoresAlvo.map(s => s.setor));
+    const listasVirtuais = setoresAlvo.map((s, idx) => ({
+      cr4a1_listaid: `hub-lista-${s.setor}`,
+      cr4a1_nome: s.colunaTitulo,
+      cr4a1_workspace_id: workspaceId,
+      cr4a1_ordem: 10000 + idx,
+      _origemHub: true,
+      _hubSetor: s.setor,
+      _hubCor: s.cor,
+      _hubUrl: obterUrlSetorHub(s.setor),
+      _ehGeladeira: workspaceId === VIRTUAL_WORKSPACE_GELADEIRA_ID
+    }));
+
+    const fichasVirtuais = hubAtividades
+      .filter(a => setoresSet.has(String(a?.cr4a1_setor || '').trim().toLowerCase()))
+      .filter(a => workspaceId === VIRTUAL_WORKSPACE_GELADEIRA_ID
+        ? true
+        : usuarioPodeVerEntregaHub(a, { currentUserLogin: user, userRole: userRoleEfetiva, allUsers }))
+      .map(a => mapearAtividadeHubParaFicha(a, allUsers));
+
+    return { hubListasVirtuais: listasVirtuais, hubFichasVirtuais: fichasVirtuais };
+  }, [workspaceId, isAdmin, hubAtividades, user, userRoleEfetiva, allUsers]);
 
   // Gatilhos "vencendo"/"urgente"/"atrasada" não dependem de nenhuma ação do usuário — rodam sozinhos
   // sempre que o quadro atualiza (a cada poll, já que fichas/listas trocam de referência a
@@ -1208,7 +1298,7 @@ export const TrelloPanel = ({
   }, [fichas, listas, workspaceId, todasOpcoes, allUsers]);
 
   const listasVisiveis = useMemo(() => {
-    return listas.filter(l => {
+    const base = listas.filter(l => {
       // A lista "A Fazer" não deve aparecer no módulo de Fichas (mantendo intactos os eventos da Agenda)
       if (ehListaAFazer(l)) return false;
 
@@ -1226,7 +1316,8 @@ export const TrelloPanel = ({
 
       return l.cr4a1_pessoal !== 'Sim' || l.cr4a1_criador_login === user || isAdmin;
     });
-  }, [listas, fichas, user, userLower, isAdmin, souApenasConvidado]);
+    return [...base, ...hubListasVirtuais];
+  }, [listas, fichas, user, userLower, isAdmin, souApenasConvidado, hubListasVirtuais]);
 
   const post = (tabela, corpo) => fetch(`${API_PROXY}?table=${tabela}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo)
@@ -2750,6 +2841,10 @@ export const TrelloPanel = ({
   };
 
   const abrirFicha = (ficha) => {
+    if (ficha?._origemHub) {
+      setFichaHubAberta(ficha);
+      return;
+    }
     const dataIso = ficha.cr4a1_data_inicio;
     const data = dataIso ? new Date(dataIso) : null;
     const meta = parseFichaMeta(ficha.cr4a1_atividades);
@@ -2976,8 +3071,8 @@ export const TrelloPanel = ({
   };
 
   const fichasAtivas = useMemo(
-    () => fichas.filter(f => !ehFichaArquivada(f)),
-    [fichas]
+    () => [...fichas.filter(f => !ehFichaArquivada(f)), ...hubFichasVirtuais],
+    [fichas, hubFichasVirtuais]
   );
   const fichasArquivadas = useMemo(
     () => fichas.filter(f => ehFichaArquivada(f)),
@@ -3266,6 +3361,13 @@ export const TrelloPanel = ({
 
     const origemId = source.droppableId;
     const destinoId = destination.droppableId;
+    if (
+      String(origemId).startsWith('hub-lista-') ||
+      String(destinoId).startsWith('hub-lista-') ||
+      String(draggableId).startsWith('hub-')
+    ) {
+      return;
+    }
     const ficha = fichas.find(f => f.cr4a1_fichaid === draggableId);
     if (!ficha) return;
 
@@ -3803,12 +3905,13 @@ export const TrelloPanel = ({
               const podeGerenciar = souDono || souGerente || workspace?.cr4a1_criador_login === user;
               const podeGerenciarAutomacoes = podeGerenciar;
               const pessoal = lista.cr4a1_pessoal === 'Sim';
+              const ehHub = Boolean(lista._origemHub);
               const colapsada = colapsadas.includes(lista.cr4a1_listaid);
-              const corDaLista = parseListaCor(lista.cr4a1_automacao);
+              const corDaLista = ehHub ? lista._hubCor : parseListaCor(lista.cr4a1_automacao);
 
               if (colapsada) {
                 return (
-                  <Draggable key={lista.cr4a1_listaid} draggableId={lista.cr4a1_listaid} index={index}>
+                  <Draggable key={lista.cr4a1_listaid} draggableId={lista.cr4a1_listaid} index={index} isDragDisabled={ehHub}>
                     {(providedList, snapshotList) => (
                       <Droppable droppableId={lista.cr4a1_listaid}>
                         {(provided) => (
@@ -3819,15 +3922,17 @@ export const TrelloPanel = ({
                               ...providedList.draggableProps.style,
                               ...(corDaLista ? { borderTopColor: corDaLista, borderTopWidth: '4px' } : {})
                             }}
-                            className={`flex w-11 shrink-0 snap-start flex-col items-center gap-2 rounded-2xl border p-2 ${pessoal ? 'border-primary/40 bg-primary/5' : 'border-border bg-secondary'} ${snapshotList.isDragging ? 'shadow-2xl ring-2 ring-primary/40 rotate-1 z-50' : ''}`}
+                            className={`flex w-11 shrink-0 snap-start flex-col items-center gap-2 rounded-2xl border p-2 ${ehHub ? 'border-dashed border-sky-500/40 bg-sky-500/[0.04]' : pessoal ? 'border-primary/40 bg-primary/5' : 'border-border bg-secondary'} ${snapshotList.isDragging ? 'shadow-2xl ring-2 ring-primary/40 rotate-1 z-50' : ''}`}
                           >
-                            <div
-                              {...providedList.dragHandleProps}
-                              className="cursor-grab active:cursor-grabbing p-1 text-muted-foreground/60 hover:text-foreground transition-colors"
-                              title="Segure e arraste para reordenar esta lista"
-                            >
-                              <GripVertical className="size-4" />
-                            </div>
+                            {!ehHub && (
+                              <div
+                                {...providedList.dragHandleProps}
+                                className="cursor-grab active:cursor-grabbing p-1 text-muted-foreground/60 hover:text-foreground transition-colors"
+                                title="Segure e arraste para reordenar esta lista"
+                              >
+                                <GripVertical className="size-4" />
+                              </div>
+                            )}
                             <button type="button" onClick={() => alternarColapso(lista.cr4a1_listaid)} aria-label={`Expandir lista ${lista.cr4a1_nome}`} title="Expandir lista" className="text-muted-foreground hover:text-primary">
                               <ChevronRight className="size-4" />
                             </button>
@@ -3845,7 +3950,7 @@ export const TrelloPanel = ({
               }
 
               return (
-                <Draggable key={lista.cr4a1_listaid} draggableId={lista.cr4a1_listaid} index={index}>
+                <Draggable key={lista.cr4a1_listaid} draggableId={lista.cr4a1_listaid} index={index} isDragDisabled={ehHub}>
                   {(providedList, snapshotList) => (
                     <section
                       ref={providedList.innerRef}
@@ -3854,8 +3959,29 @@ export const TrelloPanel = ({
                         ...providedList.draggableProps.style,
                         ...(corDaLista ? { borderTopColor: corDaLista, borderTopWidth: '4px' } : {})
                       }}
-                      className={`flex w-[84vw] sm:w-72 shrink-0 max-w-[320px] snap-start flex-col gap-2 rounded-2xl border p-3 max-h-[calc(100dvh-130px)] sm:max-h-[calc(100vh-120px)] ${pessoal ? 'border-primary/40 bg-primary/5' : 'border-border bg-secondary'} ${snapshotList.isDragging ? 'shadow-2xl ring-2 ring-primary/40 rotate-1 z-50' : ''}`}
+                      className={`flex w-[84vw] sm:w-72 shrink-0 max-w-[320px] snap-start flex-col gap-2 rounded-2xl border p-3 max-h-[calc(100dvh-130px)] sm:max-h-[calc(100vh-120px)] ${ehHub ? 'border-dashed border-sky-500/40 bg-sky-500/[0.04]' : pessoal ? 'border-primary/40 bg-primary/5' : 'border-border bg-secondary'} ${snapshotList.isDragging ? 'shadow-2xl ring-2 ring-primary/40 rotate-1 z-50' : ''}`}
                     >
+                      {ehHub && (
+                        <div className="flex items-center justify-between gap-1 px-0.5 -mb-0.5 shrink-0">
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300"
+                            title="Coluna sincronizada automaticamente com o Hub Kairós (somente leitura)"
+                          >
+                            <Link2 className="size-2.5" />
+                            Hub Kairós • Reflexo
+                          </span>
+                          <a
+                            href={lista._hubUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={e => e.stopPropagation()}
+                            title="Abrir setor no Hub Kairós"
+                            className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-sky-600 hover:underline dark:text-sky-400"
+                          >
+                            Abrir <ExternalLink className="size-2.5" />
+                          </a>
+                        </div>
+                      )}
                       {lista._origemWorkspaceNome && (
                         <div className="flex items-center px-0.5 -mb-0.5 shrink-0">
                           <span
@@ -3867,13 +3993,15 @@ export const TrelloPanel = ({
                         </div>
                       )}
                       <div className="flex items-start justify-between gap-1 shrink-0">
-                        <div
-                          {...providedList.dragHandleProps}
-                          className="cursor-grab active:cursor-grabbing p-1 -ml-1 text-muted-foreground/60 hover:text-foreground transition-colors shrink-0 mt-0.5"
-                          title="Segure e arraste para reordenar esta lista"
-                        >
-                          <GripVertical className="size-4" />
-                        </div>
+                        {!ehHub && (
+                          <div
+                            {...providedList.dragHandleProps}
+                            className="cursor-grab active:cursor-grabbing p-1 -ml-1 text-muted-foreground/60 hover:text-foreground transition-colors shrink-0 mt-0.5"
+                            title="Segure e arraste para reordenar esta lista"
+                          >
+                            <GripVertical className="size-4" />
+                          </div>
+                        )}
                         <button type="button" onClick={() => alternarColapso(lista.cr4a1_listaid)} aria-label={`Encolher lista ${lista.cr4a1_nome}`} title="Encolher lista" className="shrink-0 mt-1 text-muted-foreground hover:text-primary">
                           <ChevronLeft className="size-4" />
                         </button>
@@ -3899,7 +4027,7 @@ export const TrelloPanel = ({
                     }
                   }}
                   aria-label={`Nome da lista ${lista.cr4a1_nome}`}
-                  readOnly={!podeGerenciar}
+                  readOnly={!podeGerenciar || ehHub}
                   className="min-w-0 flex-1 resize-none overflow-hidden bg-transparent text-sm font-bold leading-snug text-foreground outline-none break-words [word-break:normal] hyphens-none focus:ring-1 focus:ring-primary/40 rounded px-1"
                 />
                 <div className="flex items-center gap-1 shrink-0 mt-0.5">
@@ -3914,7 +4042,7 @@ export const TrelloPanel = ({
                       : fichasDaLista(lista).length}
                   </Badge>
 
-                  {!souApenasConvidado && (
+                  {!souApenasConvidado && !ehHub && (
                     <ListaSincronizacaoAgendaMenu
                       lista={lista}
                       syncConfig={parseListaSyncAgenda(lista.cr4a1_automacao)}
@@ -3927,7 +4055,8 @@ export const TrelloPanel = ({
                     onChange={(crit) => mudarOrdenacaoLista(lista.cr4a1_listaid, crit)}
                   />
 
-                  <ListaOpcoesMenu
+                  {!ehHub && (
+                    <ListaOpcoesMenu
                     lista={lista}
                     corDaLista={corDaLista}
                     podeGerenciar={podeGerenciar && !souApenasConvidado}
@@ -3950,6 +4079,7 @@ export const TrelloPanel = ({
                     arquivarTodasDaLista={arquivarTodasDaLista}
                     apagarLista={apagarLista}
                   />
+                  )}
                 </div>
               </div>
 
@@ -4000,9 +4130,10 @@ export const TrelloPanel = ({
                       </p>
                     )}
                     {fichasListaExibidas.map((ficha, index) => {
+                      const ehFichaHub = Boolean(ficha._origemHub);
                       const etiquetasDaFicha = parseAssignees(ficha.cr4a1_etiquetas).map(id => etiquetas.find(e => e.cr4a1_etiquetaid === id)).filter(Boolean);
                       const infoProgresso = calcularProgressoFicha(ficha, fichas);
-                      const concluida = infoProgresso.concluida;
+                      const concluida = ehFichaHub ? ficha.cr4a1_concluida === 'Sim' : infoProgresso.concluida;
                       const temDependencias = infoProgresso.temDependencias;
                       const microtarefas = extrairTarefas(ficha.cr4a1_descricao);
                       const microtarefasFeitas = microtarefas.filter(t => t.concluida).length;
@@ -4025,7 +4156,7 @@ export const TrelloPanel = ({
                       const coResps = meta.coResponsaveis || [];
 
                       return (
-                        <Draggable key={ficha.cr4a1_fichaid} draggableId={ficha.cr4a1_fichaid} index={index}>
+                        <Draggable key={ficha.cr4a1_fichaid} draggableId={ficha.cr4a1_fichaid} index={index} isDragDisabled={ehFichaHub}>
                           {(providedCard, snapshot) => (
                             <div
                               ref={providedCard.innerRef}
@@ -4034,6 +4165,10 @@ export const TrelloPanel = ({
                               className={`flex flex-col shrink-0 min-h-fit gap-1.5 rounded-xl border border-border bg-card p-3 transition-colors hover:border-primary ${snapshot.isDragging ? 'shadow-lg ring-2 ring-primary/30 z-50' : ''}`}
                               style={{
                                 ...providedCard.draggableProps.style,
+                                ...(ehFichaHub ? {
+                                  borderLeftColor: ficha.hubTipoCor || '#0284c7',
+                                  borderLeftWidth: '4px'
+                                } : {}),
                                 ...(corCard ? {
                                   backgroundColor: ficha.cr4a1_cor,
                                   borderColor: ficha.cr4a1_cor,
@@ -4059,15 +4194,25 @@ export const TrelloPanel = ({
                                 </button>
                               )}
                               <div className="flex items-start gap-2">
-                                <button
-                                  type="button"
-                                  onClick={(e) => { e.stopPropagation(); toggleConcluida(ficha); }}
-                                  aria-label={concluida ? `Marcar "${ficha.cr4a1_titulo}" como não concluída` : `Marcar "${ficha.cr4a1_titulo}" como concluída`}
-                                  title={concluida ? 'Marcar como não concluída' : 'Marcar como concluída'}
-                                  className={`mt-0.5 shrink-0 ${concluida ? 'text-success' : 'text-muted-foreground hover:text-primary'}`}
-                                >
-                                  {concluida ? <CheckCircle2 className="size-[18px]" /> : <Circle className="size-[18px]" />}
-                                </button>
+                                {ehFichaHub ? (
+                                  <span
+                                    title={`Status no Hub Kairós: ${ficha.hubStatus}`}
+                                    className="mt-0.5 shrink-0"
+                                    style={{ color: ficha.hubStatusCor }}
+                                  >
+                                    {concluida ? <CheckCircle2 className="size-[18px]" /> : <Clock className="size-[18px]" />}
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); toggleConcluida(ficha); }}
+                                    aria-label={concluida ? `Marcar "${ficha.cr4a1_titulo}" como não concluída` : `Marcar "${ficha.cr4a1_titulo}" como concluída`}
+                                    title={concluida ? 'Marcar como não concluída' : 'Marcar como concluída'}
+                                    className={`mt-0.5 shrink-0 ${concluida ? 'text-success' : 'text-muted-foreground hover:text-primary'}`}
+                                  >
+                                    {concluida ? <CheckCircle2 className="size-[18px]" /> : <Circle className="size-[18px]" />}
+                                  </button>
+                                )}
                                 <div
                                   role="button"
                                   tabIndex={0}
@@ -4075,6 +4220,37 @@ export const TrelloPanel = ({
                                   onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrirFicha(ficha); } }}
                                   className="flex min-w-0 flex-1 flex-col gap-1.5 text-left cursor-pointer select-none"
                                 >
+                                  {ehFichaHub && (
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <span
+                                        className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold text-white"
+                                        style={{ backgroundColor: ficha.hubTipoCor }}
+                                        title={`Tipo: ${ficha.hubTipo}`}
+                                      >
+                                        {ficha.hubTipo}
+                                      </span>
+                                      <span
+                                        className="inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold"
+                                        style={{
+                                          borderColor: ficha.hubStatusCor,
+                                          color: ficha.hubStatusCor,
+                                          backgroundColor: `${ficha.hubStatusCor}15`
+                                        }}
+                                      >
+                                        {ficha.hubStatus}
+                                      </span>
+                                      {ficha.hubCompetencia && (
+                                        <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                          {ficha.hubCompetencia}
+                                        </span>
+                                      )}
+                                      {ficha.hubUnidade && (
+                                        <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                          {ficha.hubUnidade}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
                                   {(meta.ehModelo || prioInfo || aprovInfo || etiquetasDaFicha.length > 0 || stickersDaFicha.length > 0) && (
                                     <div className="flex flex-wrap items-center gap-1">
                                       {meta.ehModelo && (
@@ -4186,7 +4362,7 @@ export const TrelloPanel = ({
                                   </div>
                                 </div>
                                 <div className="mt-0.5 flex shrink-0 items-center gap-0.5">
-                                  {etiquetas.length > 0 && (
+                                  {!ehFichaHub && etiquetas.length > 0 && (
                                     <Popover>
                                       <PopoverTrigger asChild>
                                         <button
@@ -4446,7 +4622,17 @@ export const TrelloPanel = ({
               </Droppable>
 
               <div className="mt-auto flex flex-col gap-1 pt-1 shrink-0">
-                {composerAbertoListaId !== lista.cr4a1_listaid && (
+                {ehHub ? (
+                  <a
+                    href={lista._hubUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-center gap-1.5 w-full rounded-xl border border-dashed border-sky-500/30 px-2.5 py-1.5 text-[11px] font-semibold text-sky-600 hover:bg-sky-500/10 dark:text-sky-400 transition-colors"
+                  >
+                    <ExternalLink className="size-3.5" />
+                    Gerenciar entregas no Hub Kairós
+                  </a>
+                ) : composerAbertoListaId !== lista.cr4a1_listaid && (
                   <button
                     type="button"
                     onClick={() => setComposerAbertoListaId(lista.cr4a1_listaid)}
@@ -4658,6 +4844,103 @@ export const TrelloPanel = ({
           onTransferir={transferirQuadroParaWorkspace}
           onClose={() => setMudarWorkspaceAberto(false)}
         />
+      )}
+
+      {fichaHubAberta && (
+        <Dialog open={Boolean(fichaHubAberta)} onOpenChange={(open) => !open && setFichaHubAberta(null)}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-bold text-sky-700 dark:text-sky-300">
+                  <Link2 className="size-3" /> Hub Kairós • {fichaHubAberta.hubSetorNome}
+                </span>
+                <span
+                  className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold text-white"
+                  style={{ backgroundColor: fichaHubAberta.hubTipoCor }}
+                >
+                  {fichaHubAberta.hubTipo}
+                </span>
+                <span
+                  className="inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold"
+                  style={{
+                    borderColor: fichaHubAberta.hubStatusCor,
+                    color: fichaHubAberta.hubStatusCor,
+                    backgroundColor: `${fichaHubAberta.hubStatusCor}15`
+                  }}
+                >
+                  {fichaHubAberta.hubStatus}
+                </span>
+              </div>
+              <DialogTitle className="text-base leading-snug">{fichaHubAberta.cr4a1_titulo}</DialogTitle>
+              <DialogDescription>
+                Reflexo somente leitura do módulo Indicadores Administrativo do Hub Kairós.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="rounded-xl border border-border bg-secondary/40 p-2.5">
+                <span className="block text-[10px] font-bold uppercase text-muted-foreground">Responsável</span>
+                <span className="mt-0.5 block font-semibold text-foreground">{fichaHubAberta.hubResponsavelNome || '—'}</span>
+              </div>
+              <div className="rounded-xl border border-border bg-secondary/40 p-2.5">
+                <span className="block text-[10px] font-bold uppercase text-muted-foreground">Prazo efetivo</span>
+                <span className="mt-0.5 block font-semibold text-foreground">
+                  {fichaHubAberta.hubPrazoPostergado && fichaHubAberta.hubDecisaoPrazo !== 'Reprovado'
+                    ? `${format(new Date(`${fichaHubAberta.hubPrazoPostergado}T12:00:00`), 'dd/MM/yyyy')} (postergado)`
+                    : (fichaHubAberta.hubPrazoOriginal ? format(new Date(`${fichaHubAberta.hubPrazoOriginal}T12:00:00`), 'dd/MM/yyyy') : 'Sem prazo')}
+                </span>
+              </div>
+              <div className="rounded-xl border border-border bg-secondary/40 p-2.5">
+                <span className="block text-[10px] font-bold uppercase text-muted-foreground">Competência / Unidade</span>
+                <span className="mt-0.5 block font-semibold text-foreground">
+                  {[fichaHubAberta.hubCompetencia, fichaHubAberta.hubUnidade].filter(Boolean).join(' • ') || '—'}
+                </span>
+              </div>
+              <div className="rounded-xl border border-border bg-secondary/40 p-2.5">
+                <span className="block text-[10px] font-bold uppercase text-muted-foreground">Criticidade</span>
+                <span className="mt-0.5 block font-semibold text-foreground">{fichaHubAberta.hubCriticidade || '—'}</span>
+              </div>
+            </div>
+
+            {fichaHubAberta.cr4a1_descricao && (
+              <div className="rounded-xl border border-border bg-secondary/30 p-3 text-xs">
+                <span className="block text-[10px] font-bold uppercase text-muted-foreground mb-1">Observação da atividade</span>
+                <p className="whitespace-pre-wrap text-foreground leading-relaxed">{fichaHubAberta.cr4a1_descricao}</p>
+              </div>
+            )}
+
+            {fichaHubAberta.hubObsTecnico && (
+              <div className="rounded-xl border border-border bg-secondary/30 p-3 text-xs">
+                <span className="block text-[10px] font-bold uppercase text-muted-foreground mb-1">Observação do técnico</span>
+                <p className="whitespace-pre-wrap text-foreground leading-relaxed">{fichaHubAberta.hubObsTecnico}</p>
+              </div>
+            )}
+
+            {fichaHubAberta.hubDecisaoMotivo && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs">
+                <span className="block text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400 mb-1">
+                  Parecer da coordenação {fichaHubAberta.hubDecisaoPor ? `(${fichaHubAberta.hubDecisaoPor})` : ''}
+                </span>
+                <p className="whitespace-pre-wrap text-foreground leading-relaxed">{fichaHubAberta.hubDecisaoMotivo}</p>
+              </div>
+            )}
+
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setFichaHubAberta(null)}>
+                Fechar
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => window.open(fichaHubAberta.hubUrl, '_blank', 'noopener,noreferrer')}
+              >
+                <ExternalLink className="size-3.5" />
+                Abrir no Hub Kairós
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
 
       {ConfirmDialogHost}
