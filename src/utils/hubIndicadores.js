@@ -248,39 +248,15 @@ export function usuarioPodeVerEntregaHub(atividade, { currentUserLogin, userRole
   return String(loginMatch || '').trim().toLowerCase() === userNorm;
 }
 
-const CAMPOS_IND_ATIVIDADES = [
-  'cr4a1_ind_atividadeid',
-  'cr4a1_setor',
-  'cr4a1_tema',
-  'cr4a1_tipo',
-  'cr4a1_status',
-  'cr4a1_prazo',
-  'cr4a1_prazo_postergado',
-  'cr4a1_decisao_prazo',
-  'cr4a1_tecnico_login',
-  'cr4a1_responsavel',
-  'cr4a1_criticidade',
-  'cr4a1_unidade',
-  'cr4a1_competencia',
-  'cr4a1_data_inicio',
-  'cr4a1_data_envio',
-  'cr4a1_data_fim_real',
-  'cr4a1_enviado_atraso',
-  'cr4a1_dias_atraso',
-  'cr4a1_observacao',
-  'cr4a1_obs_tecnico',
-  'cr4a1_decisao_motivo',
-  'cr4a1_decisao_por',
-  'cr4a1_recorrencia_id',
-].join(',');
-
 /**
  * Busca todas as atividades do módulo Indicadores Administrativo no Dataverse.
+ * Nota: não usa `$select` explícito porque colunas opcionais de postergação (`cr4a1_prazo_postergado`,
+ * `cr4a1_decisao_prazo`) só são criadas sob demanda pelo Hub no primeiro pedido de postergação.
  */
 export async function fetchAtividadesHubAdm() {
   try {
     const res = await fetch(
-      `${API_PROXY}?table=cr4a1_ind_atividades&$select=${CAMPOS_IND_ATIVIDADES}&$orderby=cr4a1_prazo asc`
+      `${API_PROXY}?table=cr4a1_ind_atividades&$orderby=cr4a1_prazo asc`
     );
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
