@@ -3444,7 +3444,7 @@ export const TrelloPanel = ({
       return;
     }
     const infoProgresso = calcularProgressoFicha(ficha, fichas);
-    if (ficha.cr4a1_concluida !== 'Sim' && !infoProgresso.podeConcluir) {
+    if (!infoProgresso.concluida && !infoProgresso.podeConcluir) {
       if (infoProgresso.temDependencias) {
         toast.error(`Esta ficha depende de ${infoProgresso.depsTotal - infoProgresso.depsConcluidas} outra(s) ficha(s) pendente(s). Conclua as dependências primeiro!`);
       } else {
@@ -3452,8 +3452,12 @@ export const TrelloPanel = ({
       }
       return;
     }
-    const novoValor = ficha.cr4a1_concluida === 'Sim' ? 'Não' : 'Sim';
-    const novaDescricao = novoValor === 'Sim' ? marcarTodasTarefas(ficha.cr4a1_descricao, true) : ficha.cr4a1_descricao;
+    const novoValor = infoProgresso.concluida ? 'Não' : 'Sim';
+    const novaDescricao = novoValor === 'Sim'
+      ? marcarTodasTarefas(ficha.cr4a1_descricao, true)
+      : (infoProgresso.temTarefasProprias && infoProgresso.tarefasFeitas === infoProgresso.tarefasTotal
+          ? marcarTodasTarefas(ficha.cr4a1_descricao, false)
+          : ficha.cr4a1_descricao);
     const atividades = registrarAtividade(ficha.cr4a1_atividades, novoValor === 'Sim' ? 'concluida' : 'reaberta', user);
     setFichas(prev => prev.map(f => f.cr4a1_fichaid === ficha.cr4a1_fichaid ? { ...f, cr4a1_concluida: novoValor, cr4a1_descricao: novaDescricao, cr4a1_atividades: atividades } : f));
     try {
@@ -3495,11 +3499,16 @@ export const TrelloPanel = ({
       toast.error('Este canal está em modo somente visualização.');
       return;
     }
-    const concluidaAntes = ficha.cr4a1_concluida === 'Sim';
+    const infoAntes = calcularProgressoFicha(ficha, fichas);
+    const concluidaAntes = infoAntes.concluida;
     const novaDescricao = alternarTarefaNaDescricao(ficha.cr4a1_descricao, indiceTarefa);
-    const fichaSimulada = { ...ficha, cr4a1_descricao: novaDescricao };
+    const fichaSimulada = { ...ficha, cr4a1_descricao: novaDescricao, cr4a1_concluida: 'Não' };
     const infoProgresso = calcularProgressoFicha(fichaSimulada, fichas);
-    const novoConcluida = infoProgresso.podeConcluir ? 'Sim' : 'Não';
+    const todasTarefasFeitas = infoProgresso.temTarefasProprias
+      ? infoProgresso.tarefasFeitas === infoProgresso.tarefasTotal
+      : false;
+    const todasDepsFeitas = !infoProgresso.temDependencias || infoProgresso.depsConcluidas === infoProgresso.depsTotal;
+    const novoConcluida = (todasTarefasFeitas && todasDepsFeitas) ? 'Sim' : 'Não';
     setFichas(prev => prev.map(f => f.cr4a1_fichaid === ficha.cr4a1_fichaid ? { ...f, cr4a1_descricao: novaDescricao, cr4a1_concluida: novoConcluida } : f));
     try {
       await patch('cr4a1_fichas', ficha.cr4a1_fichaid, { cr4a1_descricao: novaDescricao, cr4a1_concluida: novoConcluida });

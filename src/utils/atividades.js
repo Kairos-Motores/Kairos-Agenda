@@ -261,7 +261,7 @@ export const calcularProgressoFicha = (ficha, todasFichas = [], visitados = new 
   if (!temDependencias) {
     if (temTarefasProprias) {
       porcentagem = Math.round((tarefasFeitas / tarefasTotal) * 100);
-      concluida = tarefasFeitas === tarefasTotal || ficha.cr4a1_concluida === 'Sim';
+      concluida = tarefasFeitas === tarefasTotal;
     } else {
       concluida = ficha.cr4a1_concluida === 'Sim';
       porcentagem = concluida ? 100 : 0;
