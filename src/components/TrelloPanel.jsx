@@ -70,6 +70,7 @@ import {
   parseListaConvidados,
   parseListaNotificacoes,
   parseListaSyncAgenda,
+  parseListaCanais,
   serializarConfigLista,
   aplicarAutomacoes,
   regrasPara,
@@ -465,6 +466,7 @@ export const TrelloPanel = ({
   const [filtrosAberto, setFiltrosAberto] = useState(false);
   const [hubAtividades, setHubAtividades] = useState([]);
   const [fichaHubAberta, setFichaHubAberta] = useState(null);
+  const [canalAlvo, setCanalAlvo] = useState(null);
   const [anexoCardPreview, setAnexoCardPreview] = useState(null);
   const [minhasFichasAberto, setMinhasFichasAberto] = useState(false);
   const [minhasFichas, setMinhasFichas] = useState([]);
@@ -983,17 +985,130 @@ export const TrelloPanel = ({
         return;
       }
 
-      // === CARREGAMENTO NORMAL DE WORKSPACE ESPECÍFICO ===
+      // === CARREGAMENTO NORMAL DE WORKSPACE ESPECÍFICO + CANAIS TRANSMITIDOS ===
       const filtro = q(`cr4a1_workspace_id eq '${workspaceId}'`);
+      const filtroListasCanal = q(`cr4a1_workspace_id ne '${workspaceId}' and contains(cr4a1_automacao, '${workspaceId}')`);
+      const filtroFichasCanal = q(`cr4a1_workspace_id ne '${workspaceId}' and contains(cr4a1_atividades, '${workspaceId}')`);
+
       Promise.all([
         fetch(`${API_PROXY}?table=cr4a1_listas&$filter=${filtro}`).then(r => r.json()),
         fetch(`${API_PROXY}?table=cr4a1_fichas&$filter=${filtro}`).then(r => r.json()),
         fetch(`${API_PROXY}?table=cr4a1_quadros&$filter=${filtro}`).then(r => r.json()),
-        fetch(`${API_PROXY}?table=cr4a1_etiquetas&$filter=${filtro}`).then(r => r.json())
-      ]).then(([resListas, resFichas, resQuadro, resEtiquetas]) => {
+        fetch(`${API_PROXY}?table=cr4a1_etiquetas&$filter=${filtro}`).then(r => r.json()),
+        fetch(`${API_PROXY}?table=cr4a1_listas&$filter=${filtroListasCanal}`).then(r => r.ok ? r.json() : { value: [] }).catch(() => ({ value: [] })),
+        fetch(`${API_PROXY}?table=cr4a1_fichas&$filter=${filtroFichasCanal}`).then(r => r.ok ? r.json() : { value: [] }).catch(() => ({ value: [] }))
+      ]).then(async ([resListas, resFichas, resQuadro, resEtiquetas, resListasCanal, resFichasCanal]) => {
         if (cancelado) return;
-        setListas(ordenar(resListas.value || []));
-        setFichas(resFichas.value || []);
+
+        const listasNativas = ordenar(resListas.value || []);
+        const fichasNativas = resFichas.value || [];
+
+        // 1. Listas inteiras transmitidas como canal para este workspace
+        const listasCanalValidas = (resListasCanal.value || []).filter(l => {
+          if (ehListaAFazer(l)) return false;
+          return parseListaCanais(l.cr4a1_automacao).some(c => c.workspaceId === workspaceId);
+        });
+        const idsListasCanal = new Set(listasCanalValidas.map(l => l.cr4a1_listaid).filter(Boolean));
+
+        let fichasDasListasCanal = [];
+        if (idsListasCanal.size > 0) {
+          const filtroFichasDeListas = q(Array.from(idsListasCanal).map(id => `cr4a1_lista_id eq '${id}'`).join(' or '));
+          const resFL = await fetch(`${API_PROXY}?table=cr4a1_fichas&$filter=${filtroFichasDeListas}`).then(r => r.ok ? r.json() : { value: [] }).catch(() => ({ value: [] }));
+          fichasDasListasCanal = (resFL.value || []).filter(f => !ehFichaArquivada(f));
+        }
+
+        // 2. Fichas avulsas transmitidas como canal (exclui fichas cuja lista inteira já está conectada aqui)
+        const fichasAvulsasValidas = (resFichasCanal.value || []).filter(f => {
+          if (ehFichaArquivada(f)) return false;
+          if (idsListasCanal.has(f.cr4a1_lista_id)) return false;
+          return parseFichaMeta(f.cr4a1_atividades).workspacesCanais.some(c => c.workspaceId === workspaceId);
+        });
+
+        // 3. Resolve os nomes dos workspaces de origem para exibir no selo do canal
+        const wsIdsOrigem = [...new Set([
+          ...listasCanalValidas.map(l => l.cr4a1_workspace_id),
+          ...fichasAvulsasValidas.map(f => f.cr4a1_workspace_id)
+        ].filter(Boolean))];
+
+        const mapaNomesWs = new Map();
+        todasOpcoes.forEach(w => {
+          if (w.cr4a1_calendarios_workspacesid && w.cr4a1_nome) {
+            mapaNomesWs.set(w.cr4a1_calendarios_workspacesid, w.cr4a1_nome);
+          }
+        });
+        const wsIdsFaltantes = wsIdsOrigem.filter(id => !mapaNomesWs.has(id));
+        if (wsIdsFaltantes.length > 0) {
+          const filtroWs = q(wsIdsFaltantes.map(id => `cr4a1_calendarios_workspacesid eq '${id}'`).join(' or '));
+          const resWs = await fetch(`${API_PROXY}?table=cr4a1_calendarios_workspaceses&$select=cr4a1_calendarios_workspacesid,cr4a1_nome&$filter=${filtroWs}`).then(r => r.json()).catch(() => ({ value: [] }));
+          (resWs.value || []).forEach(w => mapaNomesWs.set(w.cr4a1_calendarios_workspacesid, w.cr4a1_nome));
+        }
+
+        if (cancelado) return;
+
+        // 4. Decora listas inteiras de canal e suas respectivas fichas
+        const permPorListaCanal = new Map();
+        const listasCanalDecoradas = listasCanalValidas.map((l, idx) => {
+          const cfg = parseListaCanais(l.cr4a1_automacao).find(c => c.workspaceId === workspaceId);
+          const perm = cfg?.permissao === 'edicao' ? 'edicao' : 'leitura';
+          permPorListaCanal.set(l.cr4a1_listaid, perm);
+          return {
+            ...l,
+            cr4a1_ordem: 5000 + idx,
+            _ehCanalExterno: true,
+            _canalTipo: 'lista',
+            _canalPermissao: perm,
+            _canalOrigemWsId: l.cr4a1_workspace_id,
+            _canalOrigemWsNome: mapaNomesWs.get(l.cr4a1_workspace_id) || 'Workspace'
+          };
+        });
+
+        const fichasDeListasCanalDecoradas = fichasDasListasCanal.map(f => {
+          const perm = permPorListaCanal.get(f.cr4a1_lista_id) || 'leitura';
+          return {
+            ...f,
+            _ehCanalExterno: true,
+            _canalHerdadoDaLista: true,
+            _canalPermissao: perm,
+            _canalOrigemWsId: f.cr4a1_workspace_id,
+            _canalOrigemWsNome: mapaNomesWs.get(f.cr4a1_workspace_id) || 'Workspace'
+          };
+        });
+
+        // 5. Opção A: Agrupa fichas avulsas por workspace de origem na coluna "Canais • <Workspace>"
+        const wsAvulsosUnicos = [...new Set(fichasAvulsasValidas.map(f => f.cr4a1_workspace_id).filter(Boolean))];
+        const colunasAgrupadorasCanais = wsAvulsosUnicos.map((origWsId, idx) => {
+          const origNome = mapaNomesWs.get(origWsId) || 'Workspace';
+          return {
+            cr4a1_listaid: `canal-avulso-${origWsId}`,
+            cr4a1_nome: `Canais • ${origNome}`,
+            cr4a1_workspace_id: origWsId,
+            cr4a1_ordem: 6000 + idx,
+            _ehCanalExterno: true,
+            _canalTipo: 'agrupador_fichas',
+            _canalPermissao: 'leitura',
+            _canalOrigemWsId: origWsId,
+            _canalOrigemWsNome: origNome
+          };
+        });
+
+        const fichasAvulsasDecoradas = fichasAvulsasValidas.map(f => {
+          const cfg = parseFichaMeta(f.cr4a1_atividades).workspacesCanais.find(c => c.workspaceId === workspaceId);
+          const perm = cfg?.permissao === 'edicao' ? 'edicao' : 'leitura';
+          const origWsId = f.cr4a1_workspace_id;
+          return {
+            ...f,
+            _listaIdReal: f.cr4a1_lista_id,
+            cr4a1_lista_id: `canal-avulso-${origWsId}`,
+            _ehCanalExterno: true,
+            _canalHerdadoDaLista: false,
+            _canalPermissao: perm,
+            _canalOrigemWsId: origWsId,
+            _canalOrigemWsNome: mapaNomesWs.get(origWsId) || 'Workspace'
+          };
+        });
+
+        setListas([...listasNativas, ...listasCanalDecoradas, ...colunasAgrupadorasCanais]);
+        setFichas([...fichasNativas, ...fichasDeListasCanalDecoradas, ...fichasAvulsasDecoradas]);
         setQuadro((resQuadro.value || [])[0] || null);
         setEtiquetas(resEtiquetas.value || []);
       }).catch(err => {
@@ -2094,8 +2209,14 @@ export const TrelloPanel = ({
   };
 
   const criarFicha = async (lista) => {
+    if (lista?._ehCanalExterno && lista?._canalPermissao !== 'edicao') {
+      toast.error('Este canal está em modo somente visualização.');
+      return;
+    }
     const titulo = (novaFichaPorLista[lista.cr4a1_listaid] || '').trim();
     if (!titulo) return;
+
+    const workspaceDestinoReal = lista.cr4a1_workspace_id || workspaceId;
 
     // Limpa o rascunho de imediato para permitir digitação contínua estilo Trello
     setNovaFichaPorLista(prev => ({ ...prev, [lista.cr4a1_listaid]: '' }));
@@ -2106,7 +2227,7 @@ export const TrelloPanel = ({
       cr4a1_fichaid: tempId,
       cr4a1_titulo: titulo,
       cr4a1_lista_id: lista.cr4a1_listaid,
-      cr4a1_workspace_id: workspaceId,
+      cr4a1_workspace_id: workspaceDestinoReal,
       cr4a1_responsavel_login: user,
       cr4a1_criador_login: user,
       cr4a1_ordem: fichas.filter(f => f.cr4a1_lista_id === lista.cr4a1_listaid).length,
@@ -2114,7 +2235,14 @@ export const TrelloPanel = ({
       cr4a1_notificado: 'Sim',
       cr4a1_etiquetas: '',
       cr4a1_fixada: 'Não',
-      cr4a1_atividades: registrarAtividade(null, 'criada', user)
+      cr4a1_atividades: registrarAtividade(null, 'criada', user),
+      ...(lista._ehCanalExterno ? {
+        _ehCanalExterno: true,
+        _canalHerdadoDaLista: true,
+        _canalPermissao: lista._canalPermissao,
+        _canalOrigemWsId: lista._canalOrigemWsId,
+        _canalOrigemWsNome: lista._canalOrigemWsNome
+      } : {})
     };
     setFichas(prev => [...prev, fichaOtimista]);
 
@@ -2122,7 +2250,7 @@ export const TrelloPanel = ({
       const resCriada = await post('cr4a1_fichas', {
         cr4a1_titulo: titulo,
         cr4a1_lista_id: lista.cr4a1_listaid,
-        cr4a1_workspace_id: workspaceId,
+        cr4a1_workspace_id: workspaceDestinoReal,
         cr4a1_responsavel_login: user,
         cr4a1_criador_login: user,
         cr4a1_ordem: fichaOtimista.cr4a1_ordem,
@@ -2734,10 +2862,14 @@ export const TrelloPanel = ({
         return a;
       });
 
+      const listaIdParaBanco = (original._listaIdReal && String(form.listaId).startsWith('canal-avulso-'))
+        ? original._listaIdReal
+        : form.listaId;
+
       await patch('cr4a1_fichas', original.cr4a1_fichaid, {
         cr4a1_titulo: form.titulo,
         cr4a1_descricao: form.descricao || '',
-        cr4a1_lista_id: form.listaId,
+        cr4a1_lista_id: listaIdParaBanco,
         cr4a1_responsavel_login: form.responsavel,
         cr4a1_data_inicio: dataIso,
         cr4a1_evento_id: eventoId,
@@ -2760,8 +2892,8 @@ export const TrelloPanel = ({
         await criarProximaRecorrencia({
           cr4a1_titulo: form.titulo,
           cr4a1_descricao: form.descricao || '',
-          cr4a1_lista_id: form.listaId,
-          cr4a1_workspace_id: workspaceId,
+          cr4a1_lista_id: listaIdParaBanco,
+          cr4a1_workspace_id: original.cr4a1_workspace_id || workspaceId,
           cr4a1_responsavel_login: form.responsavel,
           cr4a1_criador_login: original.cr4a1_criador_login,
           cr4a1_data_inicio: dataIso,
@@ -2775,7 +2907,7 @@ export const TrelloPanel = ({
         ...original,
         cr4a1_titulo: form.titulo,
         cr4a1_descricao: form.descricao || '',
-        cr4a1_lista_id: form.listaId,
+        cr4a1_lista_id: (original._ehCanalExterno && !original._canalHerdadoDaLista) ? original.cr4a1_lista_id : listaIdParaBanco,
         cr4a1_responsavel_login: form.responsavel,
         cr4a1_data_inicio: dataIso,
         cr4a1_etiquetas: joinAssignees(form.etiquetas),
@@ -3209,9 +3341,108 @@ export const TrelloPanel = ({
     }
   };
 
+  // Workspaces elegíveis para abertura de canal: apenas os demais workspaces dos quais o usuário participa
+  const workspacesElegiveisCanal = useMemo(() => {
+    return todasOpcoes.filter(w =>
+      w &&
+      !w._virtual &&
+      w.cr4a1_calendarios_workspacesid &&
+      w.cr4a1_calendarios_workspacesid !== workspaceId
+    );
+  }, [todasOpcoes, workspaceId]);
+
+  const salvarCanaisLista = async (lista, novosCanais) => {
+    const novoJson = serializarConfigLista(lista.cr4a1_automacao, { workspacesCanais: novosCanais });
+    setListas(prev => prev.map(l => l.cr4a1_listaid === lista.cr4a1_listaid ? { ...l, cr4a1_automacao: novoJson } : l));
+    setCanalAlvo(prev => (prev?.tipo === 'lista' && prev.item?.cr4a1_listaid === lista.cr4a1_listaid)
+      ? { ...prev, item: { ...prev.item, cr4a1_automacao: novoJson } }
+      : prev);
+    try {
+      await patch('cr4a1_listas', lista.cr4a1_listaid, { cr4a1_automacao: novoJson });
+      toast.success('Canais da lista atualizados!');
+    } catch {
+      toast.error('Erro ao salvar canais da lista.');
+      recarregar();
+    }
+  };
+
+  const salvarCanaisFicha = async (ficha, novosCanais) => {
+    const novasAtiv = atualizarFichaMeta(ficha.cr4a1_atividades, { workspacesCanais: novosCanais });
+    setFichas(prev => prev.map(f => f.cr4a1_fichaid === ficha.cr4a1_fichaid ? { ...f, cr4a1_atividades: novasAtiv } : f));
+    setEditando(prev => (prev?.original?.cr4a1_fichaid === ficha.cr4a1_fichaid)
+      ? { ...prev, original: { ...prev.original, cr4a1_atividades: novasAtiv } }
+      : prev);
+    setCanalAlvo(prev => (prev?.tipo === 'ficha' && prev.item?.cr4a1_fichaid === ficha.cr4a1_fichaid)
+      ? { ...prev, item: { ...prev.item, cr4a1_atividades: novasAtiv } }
+      : prev);
+    try {
+      await patch('cr4a1_fichas', ficha.cr4a1_fichaid, { cr4a1_atividades: novasAtiv });
+      toast.success('Canais da ficha atualizados!');
+    } catch {
+      toast.error('Erro ao salvar canais da ficha.');
+      recarregar();
+    }
+  };
+
+  const desconectarCanalListaNesteWorkspace = async (lista) => {
+    if (lista._canalTipo === 'agrupador_fichas') {
+      const fichasDoAgrupador = fichas.filter(f => f.cr4a1_lista_id === lista.cr4a1_listaid);
+      try {
+        await Promise.all(fichasDoAgrupador.map(f => {
+          const meta = parseFichaMeta(f.cr4a1_atividades);
+          const restantes = (meta.workspacesCanais || []).filter(c => c.workspaceId !== workspaceId);
+          const novasAtiv = atualizarFichaMeta(f.cr4a1_atividades, { workspacesCanais: restantes });
+          return patch('cr4a1_fichas', f.cr4a1_fichaid, { cr4a1_atividades: novasAtiv });
+        }));
+        setFichas(prev => prev.filter(f => f.cr4a1_lista_id !== lista.cr4a1_listaid));
+        setListas(prev => prev.filter(l => l.cr4a1_listaid !== lista.cr4a1_listaid));
+        toast.success('Canais desconectados deste workspace (as fichas originais permanecem intactas).');
+      } catch {
+        toast.error('Erro ao desconectar canais.');
+      }
+      return;
+    }
+
+    const restantes = parseListaCanais(lista.cr4a1_automacao).filter(c => c.workspaceId !== workspaceId);
+    const novoJson = serializarConfigLista(lista.cr4a1_automacao, { workspacesCanais: restantes });
+    try {
+      await patch('cr4a1_listas', lista.cr4a1_listaid, { cr4a1_automacao: novoJson });
+      setListas(prev => prev.filter(l => l.cr4a1_listaid !== lista.cr4a1_listaid));
+      setFichas(prev => prev.filter(f => f.cr4a1_lista_id !== lista.cr4a1_listaid));
+      toast.success('Canal da lista desconectado deste workspace.');
+    } catch {
+      toast.error('Erro ao desconectar canal da lista.');
+    }
+  };
+
+  const desconectarCanalFichaNesteWorkspace = async (ficha) => {
+    const meta = parseFichaMeta(ficha.cr4a1_atividades);
+    const restantes = (meta.workspacesCanais || []).filter(c => c.workspaceId !== workspaceId);
+    const novasAtiv = atualizarFichaMeta(ficha.cr4a1_atividades, { workspacesCanais: restantes });
+    try {
+      await patch('cr4a1_fichas', ficha.cr4a1_fichaid, { cr4a1_atividades: novasAtiv });
+      setFichas(prev => {
+        const filtradas = prev.filter(f => f.cr4a1_fichaid !== ficha.cr4a1_fichaid);
+        const sobrouNaColuna = filtradas.some(f => f.cr4a1_lista_id === ficha.cr4a1_lista_id);
+        if (!sobrouNaColuna && String(ficha.cr4a1_lista_id).startsWith('canal-avulso-')) {
+          setListas(prevL => prevL.filter(l => l.cr4a1_listaid !== ficha.cr4a1_lista_id));
+        }
+        return filtradas;
+      });
+      setEditando(null);
+      toast.success('Canal da ficha desconectado deste workspace.');
+    } catch {
+      toast.error('Erro ao desconectar canal da ficha.');
+    }
+  };
+
   // Marca a ficha como concluída/pendente direto no card, sem abrir o formulário.
   // Concluir o cartão também marca todas as microtarefas (o card reflete o estado delas).
   const toggleConcluida = async (ficha) => {
+    if (ficha._ehCanalExterno && ficha._canalPermissao !== 'edicao') {
+      toast.error('Este canal está em modo somente visualização.');
+      return;
+    }
     const infoProgresso = calcularProgressoFicha(ficha, fichas);
     if (ficha.cr4a1_concluida !== 'Sim' && !infoProgresso.podeConcluir) {
       if (infoProgresso.temDependencias) {
@@ -3242,6 +3473,10 @@ export const TrelloPanel = ({
 
   // Fixa/desafixa a ficha no topo da lista, direto no card (igual ao pin do Trello).
   const alternarFixada = async (ficha) => {
+    if (ficha._ehCanalExterno && ficha._canalPermissao !== 'edicao') {
+      toast.error('Este canal está em modo somente visualização.');
+      return;
+    }
     const novoValor = ficha.cr4a1_fixada === 'Sim' ? 'Não' : 'Sim';
     const atividades = registrarAtividade(ficha.cr4a1_atividades, novoValor === 'Sim' ? 'fixada' : 'desafixada', user);
     setFichas(prev => prev.map(f => f.cr4a1_fichaid === ficha.cr4a1_fichaid ? { ...f, cr4a1_fixada: novoValor, cr4a1_atividades: atividades } : f));
@@ -3256,6 +3491,10 @@ export const TrelloPanel = ({
   // Marca/desmarca uma microtarefa direto no card. O cartão segue o estado das tarefas: todas
   // concluídas marca o cartão sozinho, qualquer uma pendente reabre o cartão automaticamente.
   const toggleMicrotarefa = async (ficha, indiceTarefa) => {
+    if (ficha._ehCanalExterno && ficha._canalPermissao !== 'edicao') {
+      toast.error('Este canal está em modo somente visualização.');
+      return;
+    }
     const concluidaAntes = ficha.cr4a1_concluida === 'Sim';
     const novaDescricao = alternarTarefaNaDescricao(ficha.cr4a1_descricao, indiceTarefa);
     const fichaSimulada = { ...ficha, cr4a1_descricao: novaDescricao };
@@ -3353,6 +3592,7 @@ export const TrelloPanel = ({
       });
 
       listasComOrdem.forEach(l => {
+        if (l._origemHub || l._ehCanalExterno) return;
         patch('cr4a1_listas', l.cr4a1_listaid, { cr4a1_ordem: l.cr4a1_ordem })
           .catch(() => toast.error('Erro ao salvar nova ordem das listas.'));
       });
@@ -3366,6 +3606,17 @@ export const TrelloPanel = ({
       String(destinoId).startsWith('hub-lista-') ||
       String(draggableId).startsWith('hub-')
     ) {
+      return;
+    }
+    const listaOrigemObj = listas.find(l => l.cr4a1_listaid === origemId);
+    const listaDestinoObj = listas.find(l => l.cr4a1_listaid === destinoId);
+    if (
+      (listaOrigemObj?._ehCanalExterno || listaDestinoObj?._ehCanalExterno) &&
+      (origemId !== destinoId || listaDestinoObj?._canalPermissao !== 'edicao' || listaDestinoObj?._canalTipo === 'agrupador_fichas')
+    ) {
+      if (origemId !== destinoId) {
+        toast.error('Fichas de canais externos não podem ser movidas para listas de outro workspace.');
+      }
       return;
     }
     const ficha = fichas.find(f => f.cr4a1_fichaid === draggableId);
@@ -3906,12 +4157,14 @@ export const TrelloPanel = ({
               const podeGerenciarAutomacoes = podeGerenciar;
               const pessoal = lista.cr4a1_pessoal === 'Sim';
               const ehHub = Boolean(lista._origemHub);
+              const ehCanal = Boolean(lista._ehCanalExterno);
+              const ehCanalLeitura = ehCanal && (lista._canalPermissao !== 'edicao' || lista._canalTipo === 'agrupador_fichas');
               const colapsada = colapsadas.includes(lista.cr4a1_listaid);
               const corDaLista = ehHub ? lista._hubCor : parseListaCor(lista.cr4a1_automacao);
 
               if (colapsada) {
                 return (
-                  <Draggable key={lista.cr4a1_listaid} draggableId={lista.cr4a1_listaid} index={index} isDragDisabled={ehHub}>
+                  <Draggable key={lista.cr4a1_listaid} draggableId={lista.cr4a1_listaid} index={index} isDragDisabled={ehHub || ehCanal}>
                     {(providedList, snapshotList) => (
                       <Droppable droppableId={lista.cr4a1_listaid}>
                         {(provided) => (
@@ -3922,9 +4175,9 @@ export const TrelloPanel = ({
                               ...providedList.draggableProps.style,
                               ...(corDaLista ? { borderTopColor: corDaLista, borderTopWidth: '4px' } : {})
                             }}
-                            className={`flex w-11 shrink-0 snap-start flex-col items-center gap-2 rounded-2xl border p-2 ${ehHub ? 'border-dashed border-sky-500/40 bg-sky-500/[0.04]' : pessoal ? 'border-primary/40 bg-primary/5' : 'border-border bg-secondary'} ${snapshotList.isDragging ? 'shadow-2xl ring-2 ring-primary/40 rotate-1 z-50' : ''}`}
+                            className={`flex w-11 shrink-0 snap-start flex-col items-center gap-2 rounded-2xl border p-2 ${ehHub ? 'border-dashed border-sky-500/40 bg-sky-500/[0.04]' : ehCanal ? 'border-dashed border-violet-500/40 bg-violet-500/[0.04]' : pessoal ? 'border-primary/40 bg-primary/5' : 'border-border bg-secondary'} ${snapshotList.isDragging ? 'shadow-2xl ring-2 ring-primary/40 rotate-1 z-50' : ''}`}
                           >
-                            {!ehHub && (
+                            {!ehHub && !ehCanal && (
                               <div
                                 {...providedList.dragHandleProps}
                                 className="cursor-grab active:cursor-grabbing p-1 text-muted-foreground/60 hover:text-foreground transition-colors"
@@ -3950,7 +4203,7 @@ export const TrelloPanel = ({
               }
 
               return (
-                <Draggable key={lista.cr4a1_listaid} draggableId={lista.cr4a1_listaid} index={index} isDragDisabled={ehHub}>
+                <Draggable key={lista.cr4a1_listaid} draggableId={lista.cr4a1_listaid} index={index} isDragDisabled={ehHub || ehCanal}>
                   {(providedList, snapshotList) => (
                     <section
                       ref={providedList.innerRef}
@@ -3959,7 +4212,7 @@ export const TrelloPanel = ({
                         ...providedList.draggableProps.style,
                         ...(corDaLista ? { borderTopColor: corDaLista, borderTopWidth: '4px' } : {})
                       }}
-                      className={`flex w-[84vw] sm:w-72 shrink-0 max-w-[320px] snap-start flex-col gap-2 rounded-2xl border p-3 max-h-[calc(100dvh-130px)] sm:max-h-[calc(100vh-120px)] ${ehHub ? 'border-dashed border-sky-500/40 bg-sky-500/[0.04]' : pessoal ? 'border-primary/40 bg-primary/5' : 'border-border bg-secondary'} ${snapshotList.isDragging ? 'shadow-2xl ring-2 ring-primary/40 rotate-1 z-50' : ''}`}
+                      className={`flex w-[84vw] sm:w-72 shrink-0 max-w-[320px] snap-start flex-col gap-2 rounded-2xl border p-3 max-h-[calc(100dvh-130px)] sm:max-h-[calc(100vh-120px)] ${ehHub ? 'border-dashed border-sky-500/40 bg-sky-500/[0.04]' : ehCanal ? 'border-dashed border-violet-500/40 bg-violet-500/[0.04]' : pessoal ? 'border-primary/40 bg-primary/5' : 'border-border bg-secondary'} ${snapshotList.isDragging ? 'shadow-2xl ring-2 ring-primary/40 rotate-1 z-50' : ''}`}
                     >
                       {ehHub && (
                         <div className="flex items-center justify-between gap-1 px-0.5 -mb-0.5 shrink-0">
@@ -3982,6 +4235,33 @@ export const TrelloPanel = ({
                           </a>
                         </div>
                       )}
+                      {ehCanal && (
+                        <div className="flex items-center justify-between gap-1 px-0.5 -mb-0.5 shrink-0">
+                          <span
+                            className="inline-flex max-w-full items-center gap-1 truncate rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300"
+                            title={`Canal ao vivo transmitido de "${lista._canalOrigemWsNome}"`}
+                          >
+                            <FolderSync className="size-2.5 shrink-0" />
+                            <span className="truncate">Canal • {lista._canalOrigemWsNome}</span>
+                          </span>
+                          <span className="shrink-0 rounded-full border border-violet-500/30 px-1.5 py-0.2 text-[9px] font-semibold text-violet-700 dark:text-violet-300">
+                            {lista._canalTipo === 'agrupador_fichas' ? 'Fichas' : (lista._canalPermissao === 'edicao' ? 'Colaborativo' : 'Visualização')}
+                          </span>
+                        </div>
+                      )}
+                      {!ehCanal && parseListaCanais(lista.cr4a1_automacao).length > 0 && (
+                        <div className="flex items-center px-0.5 -mb-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setCanalAlvo({ tipo: 'lista', item: lista })}
+                            className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-700 hover:bg-violet-500/25 dark:text-violet-300 transition-colors"
+                            title="Esta lista está sendo transmitida como canal para outro(s) workspace(s)"
+                          >
+                            <FolderSync className="size-2.5" />
+                            Transmitindo ({parseListaCanais(lista.cr4a1_automacao).length})
+                          </button>
+                        </div>
+                      )}
                       {lista._origemWorkspaceNome && (
                         <div className="flex items-center px-0.5 -mb-0.5 shrink-0">
                           <span
@@ -3993,7 +4273,7 @@ export const TrelloPanel = ({
                         </div>
                       )}
                       <div className="flex items-start justify-between gap-1 shrink-0">
-                        {!ehHub && (
+                        {!ehHub && !ehCanal && (
                           <div
                             {...providedList.dragHandleProps}
                             className="cursor-grab active:cursor-grabbing p-1 -ml-1 text-muted-foreground/60 hover:text-foreground transition-colors shrink-0 mt-0.5"
@@ -4027,7 +4307,7 @@ export const TrelloPanel = ({
                     }
                   }}
                   aria-label={`Nome da lista ${lista.cr4a1_nome}`}
-                  readOnly={!podeGerenciar || ehHub}
+                  readOnly={!podeGerenciar || ehHub || ehCanal}
                   className="min-w-0 flex-1 resize-none overflow-hidden bg-transparent text-sm font-bold leading-snug text-foreground outline-none break-words [word-break:normal] hyphens-none focus:ring-1 focus:ring-primary/40 rounded px-1"
                 />
                 <div className="flex items-center gap-1 shrink-0 mt-0.5">
@@ -4042,7 +4322,7 @@ export const TrelloPanel = ({
                       : fichasDaLista(lista).length}
                   </Badge>
 
-                  {!souApenasConvidado && !ehHub && (
+                  {!souApenasConvidado && !ehHub && !ehCanal && (
                     <ListaSincronizacaoAgendaMenu
                       lista={lista}
                       syncConfig={parseListaSyncAgenda(lista.cr4a1_automacao)}
@@ -4058,6 +4338,10 @@ export const TrelloPanel = ({
                   {!ehHub && (
                     <ListaOpcoesMenu
                     lista={lista}
+                    ehCanal={ehCanal}
+                    canaisAtivosCount={parseListaCanais(lista.cr4a1_automacao).length}
+                    setListaCanal={workspacesElegiveisCanal.length > 0 ? (l) => setCanalAlvo({ tipo: 'lista', item: l }) : null}
+                    desconectarCanal={desconectarCanalListaNesteWorkspace}
                     corDaLista={corDaLista}
                     podeGerenciar={podeGerenciar && !souApenasConvidado}
                     podeGerenciarAutomacoes={podeGerenciarAutomacoes && !souApenasConvidado}
@@ -4131,6 +4415,8 @@ export const TrelloPanel = ({
                     )}
                     {fichasListaExibidas.map((ficha, index) => {
                       const ehFichaHub = Boolean(ficha._origemHub);
+                      const ehCardCanal = Boolean(ficha._ehCanalExterno);
+                      const ehCardCanalLeitura = ehCardCanal && ficha._canalPermissao !== 'edicao';
                       const etiquetasDaFicha = parseAssignees(ficha.cr4a1_etiquetas).map(id => etiquetas.find(e => e.cr4a1_etiquetaid === id)).filter(Boolean);
                       const infoProgresso = calcularProgressoFicha(ficha, fichas);
                       const concluida = ehFichaHub ? ficha.cr4a1_concluida === 'Sim' : infoProgresso.concluida;
@@ -4141,6 +4427,7 @@ export const TrelloPanel = ({
                       const qtdAnexos = anexosDaFicha.length;
                       const qtdComentarios = parseComentarios(ficha.cr4a1_comentarios).length;
                       const meta = parseFichaMeta(ficha.cr4a1_atividades);
+                      const qtdCanaisFicha = (meta.workspacesCanais || []).length;
                       const qtdNotas = (meta.notasIds || []).length;
                       const imagensAnexadas = anexosDaFicha.filter(a => a.type?.startsWith('image/'));
                       const capaImagem = imagensAnexadas[meta.capaImagemIndex || 0] || primeiraImagem(anexosDaFicha);
@@ -4156,7 +4443,12 @@ export const TrelloPanel = ({
                       const coResps = meta.coResponsaveis || [];
 
                       return (
-                        <Draggable key={ficha.cr4a1_fichaid} draggableId={ficha.cr4a1_fichaid} index={index} isDragDisabled={ehFichaHub}>
+                        <Draggable
+                          key={ficha.cr4a1_fichaid}
+                          draggableId={ficha.cr4a1_fichaid}
+                          index={index}
+                          isDragDisabled={ehFichaHub || ehCardCanalLeitura || (ehCardCanal && !ficha._canalHerdadoDaLista)}
+                        >
                           {(providedCard, snapshot) => (
                             <div
                               ref={providedCard.innerRef}
@@ -4247,6 +4539,25 @@ export const TrelloPanel = ({
                                       {ficha.hubUnidade && (
                                         <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                                           {ficha.hubUnidade}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                  {(ehCardCanal || qtdCanaisFicha > 0) && (
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      {ehCardCanal ? (
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300">
+                                          <FolderSync className="size-2.5" />
+                                          {!ficha._canalHerdadoDaLista ? `${ficha._canalOrigemWsNome} • ` : ''}
+                                          {ehCardCanalLeitura ? 'Visualização' : 'Colaborativo'}
+                                        </span>
+                                      ) : (
+                                        <span
+                                          className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300"
+                                          title={`Transmitida como canal em ${qtdCanaisFicha} workspace(s)`}
+                                        >
+                                          <FolderSync className="size-2.5" />
+                                          Canal ({qtdCanaisFicha})
                                         </span>
                                       )}
                                     </div>
@@ -4362,7 +4673,7 @@ export const TrelloPanel = ({
                                   </div>
                                 </div>
                                 <div className="mt-0.5 flex shrink-0 items-center gap-0.5">
-                                  {!ehFichaHub && etiquetas.length > 0 && (
+                                  {!ehFichaHub && !ehCardCanalLeitura && etiquetas.length > 0 && (
                                     <Popover>
                                       <PopoverTrigger asChild>
                                         <button
@@ -4407,15 +4718,18 @@ export const TrelloPanel = ({
                                       </PopoverContent>
                                     </Popover>
                                   )}
-                                  <button
-                                    type="button"
-                                    onClick={(e) => { e.stopPropagation(); alternarFixada(ficha); }}
-                                    aria-label={fixada ? `Desafixar "${ficha.cr4a1_titulo}"` : `Fixar "${ficha.cr4a1_titulo}" no topo da lista`}
-                                    title={fixada ? 'Desafixar' : 'Fixar no topo da lista'}
-                                    className={`shrink-0 p-0.5 ${fixada ? 'text-primary' : 'text-muted-foreground/40 hover:text-primary'}`}
-                                  >
-                                    <Pin className="size-[14px]" fill={fixada ? 'currentColor' : 'none'} />
-                                  </button>
+                                  {!ehFichaHub && !ehCardCanalLeitura && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => { e.stopPropagation(); alternarFixada(ficha); }}
+                                      aria-label={fixada ? `Desafixar "${ficha.cr4a1_titulo}"` : `Fixar "${ficha.cr4a1_titulo}" no topo da lista`}
+                                      title={fixada ? 'Desafixar' : 'Fixar no topo da lista'}
+                                      className={`shrink-0 p-0.5 ${fixada ? 'text-primary' : 'text-muted-foreground/40 hover:text-primary'}`}
+                                    >
+                                      <Pin className="size-[14px]" fill={fixada ? 'currentColor' : 'none'} />
+                                    </button>
+                                  )}
+                                  {!ehFichaHub && (
                                   <DropdownMenu>
                                     <DropdownMenuTrigger asChild>
                                       <button
@@ -4428,65 +4742,82 @@ export const TrelloPanel = ({
                                         <MoreHorizontal className="size-[15px]" />
                                       </button>
                                     </DropdownMenuTrigger>
-                                    <DropdownMenuContent align="end" className="w-52" onClick={e => e.stopPropagation()}>
+                                    <DropdownMenuContent align="end" className="w-56" onClick={e => e.stopPropagation()}>
                                       <DropdownMenuItem onClick={() => alternarSeguirFicha(ficha)} className="cursor-pointer">
                                         {seguindo ? <BellOff className="size-4 mr-2" /> : <Bell className="size-4 mr-2" />}
                                         {seguindo ? 'Parar de seguir' : 'Seguir ficha 🔔'}
                                       </DropdownMenuItem>
-                                      <DropdownMenuItem onClick={() => alternarCronometroFicha(ficha)} className="cursor-pointer">
-                                        {emAndamento ? <Pause className="size-4 mr-2 text-primary" /> : <Play className="size-4 mr-2" />}
-                                        {emAndamento ? 'Pausar cronômetro' : 'Iniciar cronômetro'}
-                                      </DropdownMenuItem>
-                                      <DropdownMenuItem onClick={() => duplicarFicha(ficha)} className="cursor-pointer">
-                                        <Copy className="size-4 mr-2" />
-                                        Duplicar ficha
-                                      </DropdownMenuItem>
-                                      <div className="px-2 py-1.5 border-y border-border my-1">
-                                        <span className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">Prioridade</span>
-                                        <div className="flex flex-wrap gap-1">
-                                          {[['', 'Sem'], ['baixa', 'Baixa'], ['media', 'Média'], ['alta', 'Alta'], ['critica', 'Crítica']].map(([val, lbl]) => (
-                                            <button
-                                              key={val || 'sem'}
-                                              type="button"
-                                              onClick={() => atualizarMetaRapidoFicha(ficha, { prioridade: val })}
-                                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold border ${
-                                                (meta.prioridade || '') === val ? 'border-primary bg-primary/15 text-primary' : 'border-border bg-secondary text-muted-foreground hover:text-foreground'
-                                              }`}
-                                            >
-                                              {lbl}
-                                            </button>
-                                          ))}
-                                        </div>
-                                      </div>
-                                      {etiquetas.length > 0 && (
-                                        <div className="px-2 py-1.5 border-b border-border mb-1">
-                                          <span className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">Etiquetas</span>
-                                          <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
-                                            {etiquetas.map(et => {
-                                              const ativa = parseAssignees(ficha.cr4a1_etiquetas).includes(et.cr4a1_etiquetaid);
-                                              return (
-                                                <button
-                                                  key={et.cr4a1_etiquetaid}
-                                                  type="button"
-                                                  onClick={() => alternarEtiquetaRapidoFicha(ficha, et.cr4a1_etiquetaid)}
-                                                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border transition-opacity ${
-                                                    ativa ? 'border-transparent text-white' : 'border-border bg-secondary text-muted-foreground hover:text-foreground'
-                                                  }`}
-                                                  style={ativa ? { backgroundColor: et.cr4a1_cor || '#1a73e8' } : undefined}
-                                                >
-                                                  {!ativa && <span className="size-2 rounded-full" style={{ backgroundColor: et.cr4a1_cor || '#1a73e8' }} />}
-                                                  {et.cr4a1_nome}
-                                                </button>
-                                              );
-                                            })}
-                                          </div>
-                                        </div>
+                                      {!ehCardCanal && !souApenasConvidado && workspacesElegiveisCanal.length > 0 && (
+                                        <DropdownMenuItem onClick={() => setCanalAlvo({ tipo: 'ficha', item: ficha })} className="cursor-pointer">
+                                          <FolderSync className={`size-4 mr-2 ${qtdCanaisFicha > 0 ? 'text-violet-500' : ''}`} />
+                                          Canais em outros Workspaces
+                                          {qtdCanaisFicha > 0 && (
+                                            <Badge variant="secondary" className="ml-auto text-[10px] px-1 py-0">
+                                              {qtdCanaisFicha}
+                                            </Badge>
+                                          )}
+                                        </DropdownMenuItem>
                                       )}
-                                      {listasVisiveis.length > 1 && (
+                                      {!ehCardCanalLeitura && (
+                                        <>
+                                          <DropdownMenuItem onClick={() => alternarCronometroFicha(ficha)} className="cursor-pointer">
+                                            {emAndamento ? <Pause className="size-4 mr-2 text-primary" /> : <Play className="size-4 mr-2" />}
+                                            {emAndamento ? 'Pausar cronômetro' : 'Iniciar cronômetro'}
+                                          </DropdownMenuItem>
+                                          {!ehCardCanal && (
+                                            <DropdownMenuItem onClick={() => duplicarFicha(ficha)} className="cursor-pointer">
+                                              <Copy className="size-4 mr-2" />
+                                              Duplicar ficha
+                                            </DropdownMenuItem>
+                                          )}
+                                          <div className="px-2 py-1.5 border-y border-border my-1">
+                                            <span className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">Prioridade</span>
+                                            <div className="flex flex-wrap gap-1">
+                                              {[['', 'Sem'], ['baixa', 'Baixa'], ['media', 'Média'], ['alta', 'Alta'], ['critica', 'Crítica']].map(([val, lbl]) => (
+                                                <button
+                                                  key={val || 'sem'}
+                                                  type="button"
+                                                  onClick={() => atualizarMetaRapidoFicha(ficha, { prioridade: val })}
+                                                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold border ${
+                                                    (meta.prioridade || '') === val ? 'border-primary bg-primary/15 text-primary' : 'border-border bg-secondary text-muted-foreground hover:text-foreground'
+                                                  }`}
+                                                >
+                                                  {lbl}
+                                                </button>
+                                              ))}
+                                            </div>
+                                          </div>
+                                          {etiquetas.length > 0 && !ehCardCanal && (
+                                            <div className="px-2 py-1.5 border-b border-border mb-1">
+                                              <span className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">Etiquetas</span>
+                                              <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
+                                                {etiquetas.map(et => {
+                                                  const ativa = parseAssignees(ficha.cr4a1_etiquetas).includes(et.cr4a1_etiquetaid);
+                                                  return (
+                                                    <button
+                                                      key={et.cr4a1_etiquetaid}
+                                                      type="button"
+                                                      onClick={() => alternarEtiquetaRapidoFicha(ficha, et.cr4a1_etiquetaid)}
+                                                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border transition-opacity ${
+                                                        ativa ? 'border-transparent text-white' : 'border-border bg-secondary text-muted-foreground hover:text-foreground'
+                                                      }`}
+                                                      style={ativa ? { backgroundColor: et.cr4a1_cor || '#1a73e8' } : undefined}
+                                                    >
+                                                      {!ativa && <span className="size-2 rounded-full" style={{ backgroundColor: et.cr4a1_cor || '#1a73e8' }} />}
+                                                      {et.cr4a1_nome}
+                                                    </button>
+                                                  );
+                                                })}
+                                              </div>
+                                            </div>
+                                          )}
+                                        </>
+                                      )}
+                                      {!ehCardCanal && listasVisiveis.filter(l => !l._origemHub && !l._ehCanalExterno && l.cr4a1_listaid !== ficha.cr4a1_lista_id).length > 0 && (
                                         <div className="px-2 py-1 border-b border-border mb-1">
                                           <span className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">Mover para lista</span>
                                           <div className="flex flex-col gap-0.5 max-h-28 overflow-y-auto">
-                                            {listasVisiveis.filter(l => l.cr4a1_listaid !== ficha.cr4a1_lista_id).map(l => (
+                                            {listasVisiveis.filter(l => !l._origemHub && !l._ehCanalExterno && l.cr4a1_listaid !== ficha.cr4a1_lista_id).map(l => (
                                               <button
                                                 key={l.cr4a1_listaid}
                                                 type="button"
@@ -4499,12 +4830,21 @@ export const TrelloPanel = ({
                                           </div>
                                         </div>
                                       )}
-                                      <DropdownMenuItem onClick={() => arquivarFicha(ficha)} className="cursor-pointer">
-                                        <Archive className="size-4 mr-2" />
-                                        Arquivar ficha
-                                      </DropdownMenuItem>
+                                      {!ehCardCanal && (
+                                        <DropdownMenuItem onClick={() => arquivarFicha(ficha)} className="cursor-pointer">
+                                          <Archive className="size-4 mr-2" />
+                                          Arquivar ficha
+                                        </DropdownMenuItem>
+                                      )}
+                                      {ehCardCanal && !ficha._canalHerdadoDaLista && (
+                                        <DropdownMenuItem onClick={() => desconectarCanalFichaNesteWorkspace(ficha)} className="cursor-pointer text-destructive focus:text-destructive">
+                                          <X className="size-4 mr-2" />
+                                          Desconectar canal deste workspace
+                                        </DropdownMenuItem>
+                                      )}
                                     </DropdownMenuContent>
                                   </DropdownMenu>
+                                  )}
                                 </div>
                               </div>
                               {(microtarefas.length > 0 || temDependencias) && (
@@ -4632,6 +4972,11 @@ export const TrelloPanel = ({
                     <ExternalLink className="size-3.5" />
                     Gerenciar entregas no Hub Kairós
                   </a>
+                ) : ehCanalLeitura ? (
+                  <div className="flex items-center justify-center gap-1.5 w-full rounded-xl border border-dashed border-violet-500/30 px-2.5 py-1.5 text-[11px] font-semibold text-violet-700/80 dark:text-violet-300/80">
+                    <Eye className="size-3.5" />
+                    {lista._canalTipo === 'agrupador_fichas' ? 'Fichas transmitidas por canal' : 'Canal somente visualização'}
+                  </div>
                 ) : composerAbertoListaId !== lista.cr4a1_listaid && (
                   <button
                     type="button"
@@ -4724,6 +5069,16 @@ export const TrelloPanel = ({
               onDelete={() => excluirFicha(editando.original)}
               membrosBaseLoginsSet={membrosBaseLoginsSet}
               souApenasConvidado={souApenasConvidado}
+              ehCanalExterno={Boolean(editando.original._ehCanalExterno)}
+              somenteLeituraCanal={Boolean(editando.original._ehCanalExterno && editando.original._canalPermissao !== 'edicao')}
+              canalOrigemNome={editando.original._canalOrigemWsNome || ''}
+              onAbrirCanais={(!editando.original._ehCanalExterno && !souApenasConvidado && workspacesElegiveisCanal.length > 0)
+                ? () => setCanalAlvo({ tipo: 'ficha', item: editando.original })
+                : null}
+              qtdCanaisAtivos={(parseFichaMeta(editando.original.cr4a1_atividades).workspacesCanais || []).length}
+              onDesconectarCanal={(editando.original._ehCanalExterno && !editando.original._canalHerdadoDaLista)
+                ? () => desconectarCanalFichaNesteWorkspace(editando.original)
+                : null}
               onConvidarExterno={(dados) => convidarExterno({ ...dados, ficha: editando.original })}
               onRemoverConvidado={(dados) => removerConvidado({ ...dados, ficha: editando.original })}
               notas={notas}
@@ -4943,6 +5298,22 @@ export const TrelloPanel = ({
         </Dialog>
       )}
 
+      {canalAlvo && (
+        <CanalWorkspaceDialog
+          alvo={canalAlvo}
+          workspacesElegiveis={workspacesElegiveisCanal}
+          todosWorkspaces={todasOpcoes}
+          user={user}
+          onClose={() => setCanalAlvo(null)}
+          onSave={(novosCanais) => {
+            if (canalAlvo.tipo === 'lista') {
+              return salvarCanaisLista(canalAlvo.item, novosCanais);
+            }
+            return salvarCanaisFicha(canalAlvo.item, novosCanais);
+          }}
+        />
+      )}
+
       {ConfirmDialogHost}
 
       <AttachmentPreviewDialog anexo={anexoCardPreview} onClose={() => setAnexoCardPreview(null)} />
@@ -5065,6 +5436,12 @@ const FichaForm = ({
   onDelete,
   membrosBaseLoginsSet = new Set(),
   souApenasConvidado = false,
+  ehCanalExterno = false,
+  somenteLeituraCanal = false,
+  canalOrigemNome = '',
+  onAbrirCanais = null,
+  qtdCanaisAtivos = 0,
+  onDesconectarCanal = null,
   onConvidarExterno,
   onRemoverConvidado,
   notas = [],
@@ -5103,6 +5480,7 @@ const FichaForm = ({
       isPrimeiraRenderRef.current = false;
       return;
     }
+    if (somenteLeituraCanal) return;
     if (!form.titulo?.trim() || !form.listaId) return;
 
     setAutosaveStatus('saving');
@@ -5410,6 +5788,12 @@ const FichaForm = ({
                         ✓ Concluída
                       </Badge>
                     )}
+                    {ehCanalExterno && (
+                      <Badge className="bg-violet-500/20 text-violet-700 dark:text-violet-300 border border-violet-500/30 text-[10px] py-0 px-1.5 h-4 shrink-0 font-bold gap-1">
+                        <FolderSync className="size-2.5" />
+                        Canal{canalOrigemNome ? ` • ${canalOrigemNome}` : ''} ({somenteLeituraCanal ? 'Visualização' : 'Colaborativo'})
+                      </Badge>
+                    )}
                   </div>
                   <span
                     className="text-[11px] truncate"
@@ -5422,20 +5806,41 @@ const FichaForm = ({
 
               <div className="flex flex-wrap items-center gap-1.5 shrink-0 sm:pr-8">
                 {/* Botão de Editar em destaque no cabeçalho */}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  className="gap-1.5 font-semibold shadow-sm h-8 px-3 text-xs"
-                  onClick={() => setIsEditing(true)}
-                  title="Editar informações desta ficha"
-                >
-                  <Pencil className="size-3.5" />
-                  <span>Editar Ficha</span>
-                </Button>
+                {!somenteLeituraCanal && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="default"
+                    className="gap-1.5 font-semibold shadow-sm h-8 px-3 text-xs"
+                    onClick={() => setIsEditing(true)}
+                    title="Editar informações desta ficha"
+                  >
+                    <Pencil className="size-3.5" />
+                    <span>Editar Ficha</span>
+                  </Button>
+                )}
+
+                {onAbrirCanais && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={onAbrirCanais}
+                    className={`${getHeaderBtnClass(qtdCanaisAtivos > 0)} gap-1.5 h-8 px-2.5 text-xs`}
+                    title="Transmitir esta ficha como canal em outros workspaces dos quais você participa"
+                  >
+                    <FolderSync className="size-3.5" />
+                    <span className="hidden sm:inline">Canais</span>
+                    {qtdCanaisAtivos > 0 && (
+                      <Badge variant="secondary" className="px-1 py-0 text-[10px] h-4">
+                        {qtdCanaisAtivos}
+                      </Badge>
+                    )}
+                  </Button>
+                )}
 
                 {/* Botão de Convidar pessoa externa ao workspace (ficha ou lista inteira) */}
-                {!souApenasConvidado && onConvidarExterno && (
+                {!souApenasConvidado && !ehCanalExterno && onConvidarExterno && (
                   <Popover open={convidarPopoverAberto} onOpenChange={setConvidarPopoverAberto}>
                     <PopoverTrigger asChild>
                       <Button
@@ -5608,7 +6013,7 @@ const FichaForm = ({
                   <span className="hidden sm:inline">{seguindo ? 'Seguindo' : 'Seguir'}</span>
                 </Button>
 
-                {onDuplicar && (
+                {onDuplicar && !ehCanalExterno && (
                   <Button
                     type="button"
                     size="sm"
@@ -5656,7 +6061,7 @@ const FichaForm = ({
               </div>
 
               {/* Prazo — editável diretamente no modo de visualização estilo Trello */}
-              <Popover open={prazoPopoverAberto} onOpenChange={setPrazoPopoverAberto}>
+              <Popover open={!somenteLeituraCanal && prazoPopoverAberto} onOpenChange={v => { if (!somenteLeituraCanal) setPrazoPopoverAberto(v); }}>
                 <PopoverTrigger asChild>
                   <button
                     type="button"
@@ -5780,7 +6185,7 @@ const FichaForm = ({
               </Popover>
 
               {/* Prioridade — editável diretamente no modo de visualização estilo Trello */}
-              <Popover open={prioridadePopoverAberto} onOpenChange={setPrioridadePopoverAberto}>
+              <Popover open={!somenteLeituraCanal && prioridadePopoverAberto} onOpenChange={v => { if (!somenteLeituraCanal) setPrioridadePopoverAberto(v); }}>
                 <PopoverTrigger asChild>
                   <button
                     type="button"
@@ -6093,23 +6498,27 @@ const FichaForm = ({
                 <Label className="mb-0 text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                   <FileText className="size-3.5 text-primary" /> Observação
                 </Label>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-7 px-2.5 text-[11px]"
-                  onClick={() => {
-                    cancelarAutosavePendente();
-                    onSaveRapido?.(form, 'Observação salva.');
-                  }}
-                >
-                  Salvar observação
-                </Button>
+                {!somenteLeituraCanal && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2.5 text-[11px]"
+                    onClick={() => {
+                      cancelarAutosavePendente();
+                      onSaveRapido?.(form, 'Observação salva.');
+                    }}
+                  >
+                    Salvar observação
+                  </Button>
+                )}
               </div>
               <Textarea
                 value={form.campoTexto || ''}
-                onChange={e => set('campoTexto', e.target.value)}
+                readOnly={somenteLeituraCanal}
+                onChange={e => { if (!somenteLeituraCanal) set('campoTexto', e.target.value); }}
                 onBlur={() => {
+                  if (somenteLeituraCanal) return;
                   const origRef = parseFichaMeta(fichaOriginal?.cr4a1_atividades).campoTexto || '';
                   if ((form.campoTexto || '') !== origRef) {
                     cancelarAutosavePendente();
@@ -6117,7 +6526,7 @@ const FichaForm = ({
                   }
                 }}
                 rows={2}
-                placeholder="Adicione uma observação rápida nesta ficha sem precisar entrar na edição..."
+                placeholder={somenteLeituraCanal ? 'Sem observações registradas.' : 'Adicione uma observação rápida nesta ficha sem precisar entrar na edição...'}
                 className="min-h-[64px] bg-secondary/50 text-xs sm:text-sm"
               />
             </div>
@@ -6129,23 +6538,26 @@ const FichaForm = ({
                   <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                     <CheckCircle2 className="size-3.5 text-primary" /> Checklist ({tarefasDaDescricao.filter(t => t.concluida).length}/{tarefasDaDescricao.length})
                   </Label>
-                  <span className="text-[11px] text-muted-foreground">Clique para marcar/desmarcar</span>
+                  {!somenteLeituraCanal && <span className="text-[11px] text-muted-foreground">Clique para marcar/desmarcar</span>}
                 </div>
                 <div className="flex flex-col gap-1.5 mt-1">
                   {tarefasDaDescricao.map((t, idx) => (
                     <div
                       key={idx}
                       onClick={() => {
+                        if (somenteLeituraCanal) return;
                         const novaDesc = alternarTarefaNaDescricao(form.descricao || '', t.index);
                         set('descricao', novaDesc);
                       }}
-                      className="flex items-start gap-2.5 p-2 rounded-lg hover:bg-secondary/70 cursor-pointer transition-colors border border-border/40 bg-secondary/20"
+                      className={`flex items-start gap-2.5 p-2 rounded-lg transition-colors border border-border/40 bg-secondary/20 ${somenteLeituraCanal ? '' : 'hover:bg-secondary/70 cursor-pointer'}`}
                     >
                       <button
                         type="button"
+                        disabled={somenteLeituraCanal}
                         className="mt-0.5 shrink-0 text-primary"
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (somenteLeituraCanal) return;
                           const novaDesc = alternarTarefaNaDescricao(form.descricao || '', t.index);
                           set('descricao', novaDesc);
                         }}
@@ -6307,20 +6719,36 @@ const FichaForm = ({
         {/* Rodapé no Modo de Visualização */}
         <DialogFooter className="shrink-0 p-3 sm:p-4 border-t border-border/60 bg-card sm:bg-card/95 sm:backdrop-blur-md flex-nowrap items-center justify-between gap-1.5 sm:gap-2 shadow-lg mt-0">
           <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
-            <Button type="button" variant="ghost" size="sm" className="text-destructive h-9 px-2 sm:px-3 text-xs sm:text-sm" onClick={onDelete}>
-              <Trash2 className="size-3.5 sm:size-4" /> <span className="hidden sm:inline">Excluir</span>
-            </Button>
-            {onToggleArquivo && (
-              <Button type="button" variant="outline" size="sm" className="h-9 px-2.5 sm:px-3 text-xs sm:text-sm" onClick={onToggleArquivo}>
-                {arquivada ? (
-                  <>
-                    <ArchiveRestore className="size-3.5 sm:size-4" /> <span className="truncate">Restaurar</span>
-                  </>
-                ) : (
-                  <>
-                    <Archive className="size-3.5 sm:size-4" /> <span className="truncate">Arquivar</span>
-                  </>
+            {!ehCanalExterno && (
+              <>
+                <Button type="button" variant="ghost" size="sm" className="text-destructive h-9 px-2 sm:px-3 text-xs sm:text-sm" onClick={onDelete}>
+                  <Trash2 className="size-3.5 sm:size-4" /> <span className="hidden sm:inline">Excluir</span>
+                </Button>
+                {onToggleArquivo && (
+                  <Button type="button" variant="outline" size="sm" className="h-9 px-2.5 sm:px-3 text-xs sm:text-sm" onClick={onToggleArquivo}>
+                    {arquivada ? (
+                      <>
+                        <ArchiveRestore className="size-3.5 sm:size-4" /> <span className="truncate">Restaurar</span>
+                      </>
+                    ) : (
+                      <>
+                        <Archive className="size-3.5 sm:size-4" /> <span className="truncate">Arquivar</span>
+                      </>
+                    )}
+                  </Button>
                 )}
+              </>
+            )}
+            {ehCanalExterno && onDesconectarCanal && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="text-destructive border-destructive/30 hover:bg-destructive/10 h-9 px-2.5 sm:px-3 text-xs sm:text-sm gap-1.5"
+                onClick={onDesconectarCanal}
+              >
+                <X className="size-3.5" />
+                <span className="truncate">Desconectar canal</span>
               </Button>
             )}
           </div>
@@ -6328,10 +6756,12 @@ const FichaForm = ({
             <Button variant="outline" size="sm" className="h-9 px-3 sm:px-4 text-xs sm:text-sm" onClick={onCancel}>
               Fechar
             </Button>
-            <Button size="sm" className="h-9 px-3 sm:px-4 text-xs sm:text-sm gap-1.5 font-semibold" onClick={() => setIsEditing(true)}>
-              <Pencil className="size-3.5" />
-              <span>Editar Ficha</span>
-            </Button>
+            {!somenteLeituraCanal && (
+              <Button size="sm" className="h-9 px-3 sm:px-4 text-xs sm:text-sm gap-1.5 font-semibold" onClick={() => setIsEditing(true)}>
+                <Pencil className="size-3.5" />
+                <span>Editar Ficha</span>
+              </Button>
+            )}
           </div>
         </DialogFooter>
       </div>
@@ -9349,6 +9779,10 @@ const ListaOrdenacaoMenu = ({ criterioAtual = 'padrao', onChange }) => {
 
 const ListaOpcoesMenu = ({
   lista,
+  ehCanal = false,
+  canaisAtivosCount = 0,
+  setListaCanal,
+  desconectarCanal,
   corDaLista,
   podeGerenciar,
   podeGerenciarAutomacoes,
@@ -9371,6 +9805,41 @@ const ListaOpcoesMenu = ({
   apagarLista
 }) => {
   const [corAberta, setCorAberta] = useState(false);
+
+  if (ehCanal) {
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Opções do canal ${lista.cr4a1_nome}`}
+            title="Opções do canal"
+            className="shrink-0 rounded p-1 text-muted-foreground hover:text-primary hover:bg-secondary transition-colors"
+          >
+            <MoreHorizontal className="size-4" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-64 max-w-[calc(100vw-2rem)] p-2">
+          <DropdownMenuItem onClick={() => setListaExportar(lista)} className="cursor-pointer">
+            <Share2 className="size-4 mr-2" />
+            Exportar ou Enviar Lista
+          </DropdownMenuItem>
+          {desconectarCanal && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={() => desconectarCanal(lista)}
+                className="cursor-pointer text-destructive focus:text-destructive"
+              >
+                <X className="size-4 mr-2" />
+                Desconectar canal deste workspace
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  }
 
   return (
     <DropdownMenu onOpenChange={(open) => { if (!open) setCorAberta(false); }}>
@@ -9476,6 +9945,18 @@ const ListaOpcoesMenu = ({
           </DropdownMenuItem>
         )}
 
+        {podeGerenciar && setListaCanal && (
+          <DropdownMenuItem onClick={() => setListaCanal(lista)} className="cursor-pointer">
+            <FolderSync className={`size-4 mr-2 ${canaisAtivosCount > 0 ? 'text-violet-500' : ''}`} />
+            Canais em outros Workspaces
+            {canaisAtivosCount > 0 && (
+              <Badge variant="secondary" className="ml-auto text-[10px] px-1 py-0">
+                {canaisAtivosCount}
+              </Badge>
+            )}
+          </DropdownMenuItem>
+        )}
+
         {podeGerenciar && (
           <DropdownMenuItem onClick={() => clonarListaInteira(lista)} className="cursor-pointer">
             <Copy className="size-4 mr-2" />
@@ -9533,6 +10014,223 @@ const ListaOpcoesMenu = ({
         )}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+};
+
+const CanalWorkspaceDialog = ({
+  alvo,
+  workspacesElegiveis = [],
+  todosWorkspaces = [],
+  user,
+  onClose,
+  onSave
+}) => {
+  const ehLista = alvo?.tipo === 'lista';
+  const item = alvo?.item;
+  const tituloItem = ehLista ? (item?.cr4a1_nome || 'Lista') : (item?.cr4a1_titulo || 'Ficha');
+
+  const canaisAtuais = useMemo(() => {
+    if (!item) return [];
+    if (ehLista) return parseListaCanais(item.cr4a1_automacao);
+    return parseFichaMeta(item.cr4a1_atividades).workspacesCanais || [];
+  }, [ehLista, item]);
+
+  const [wsSelecionado, setWsSelecionado] = useState('');
+  const [permissaoNova, setPermissaoNova] = useState('leitura');
+  const [salvando, setSalvando] = useState(false);
+
+  const idsConectados = useMemo(
+    () => new Set(canaisAtuais.map(c => c.workspaceId)),
+    [canaisAtuais]
+  );
+
+  const disponiveis = useMemo(
+    () => workspacesElegiveis.filter(w => !idsConectados.has(w.cr4a1_calendarios_workspacesid)),
+    [workspacesElegiveis, idsConectados]
+  );
+
+  const nomeWorkspace = (wsId) =>
+    todosWorkspaces.find(w => w.cr4a1_calendarios_workspacesid === wsId)?.cr4a1_nome ||
+    workspacesElegiveis.find(w => w.cr4a1_calendarios_workspacesid === wsId)?.cr4a1_nome ||
+    'Workspace';
+
+  const aplicarMudanca = async (novosCanais) => {
+    setSalvando(true);
+    try {
+      await onSave(novosCanais);
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const handleAdicionar = async () => {
+    if (!wsSelecionado) return;
+    const novo = {
+      workspaceId: wsSelecionado,
+      permissao: permissaoNova === 'edicao' ? 'edicao' : 'leitura',
+      criadoPor: user || '',
+      criadoEm: new Date().toISOString()
+    };
+    setWsSelecionado('');
+    await aplicarMudanca([...canaisAtuais, novo]);
+  };
+
+  const handleMudarPermissao = async (wsId, novaPerm) => {
+    const atualizados = canaisAtuais.map(c =>
+      c.workspaceId === wsId ? { ...c, permissao: novaPerm === 'edicao' ? 'edicao' : 'leitura' } : c
+    );
+    await aplicarMudanca(atualizados);
+  };
+
+  const handleRemover = async (wsId) => {
+    await aplicarMudanca(canaisAtuais.filter(c => c.workspaceId !== wsId));
+  };
+
+  const handleConcluir = async () => {
+    if (wsSelecionado) {
+      await handleAdicionar();
+    }
+    onClose();
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <FolderSync className="size-4 text-violet-500" />
+            Canais em outros Workspaces
+          </DialogTitle>
+          <DialogDescription>
+            Transmita {ehLista ? 'a lista' : 'a ficha'} <strong>&quot;{tituloItem}&quot;</strong> em tempo real para outros workspaces dos quais você participa (sem criar cópia).
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex flex-col gap-4 py-1">
+          {!ehLista && (
+            <div className="rounded-xl border border-violet-500/25 bg-violet-500/[0.06] p-2.5 text-[11px] text-muted-foreground">
+              No workspace de destino, esta ficha aparecerá automaticamente na coluna <strong>Canais • Workspace de Origem</strong>.
+            </div>
+          )}
+
+          {/* Adicionar novo canal */}
+          <div className="flex flex-col gap-2 rounded-2xl border border-border bg-secondary/40 p-3">
+            <Label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              Abrir novo canal
+            </Label>
+            <Select value={wsSelecionado} onValueChange={setWsSelecionado}>
+              <SelectTrigger className="h-9 text-xs bg-card">
+                <SelectValue placeholder={disponiveis.length === 0 ? 'Nenhum outro workspace disponível' : 'Escolha um dos seus workspaces...'} />
+              </SelectTrigger>
+              <SelectContent className="max-h-56">
+                {disponiveis.map(w => (
+                  <SelectItem key={w.cr4a1_calendarios_workspacesid} value={w.cr4a1_calendarios_workspacesid}>
+                    <span className="flex items-center gap-2">
+                      <span className="size-2.5 rounded-full shrink-0" style={{ backgroundColor: w.cr4a1_cor_hex || '#7c3aed' }} />
+                      <span>{w.cr4a1_nome}</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPermissaoNova('leitura')}
+                className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition-all ${
+                  permissaoNova === 'leitura'
+                    ? 'border-violet-500 bg-violet-500/15 text-violet-700 dark:text-violet-300'
+                    : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Eye className="size-3.5" />
+                Somente visualização
+              </button>
+              <button
+                type="button"
+                onClick={() => setPermissaoNova('edicao')}
+                className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition-all ${
+                  permissaoNova === 'edicao'
+                    ? 'border-violet-500 bg-violet-500/15 text-violet-700 dark:text-violet-300'
+                    : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Pencil className="size-3.5" />
+                Colaborativo (edição)
+              </button>
+            </div>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!wsSelecionado || salvando}
+              onClick={handleAdicionar}
+              className="w-full border-dashed border-violet-500/50 text-violet-700 dark:text-violet-300 hover:bg-violet-500/10"
+            >
+              <Plus className="size-4 mr-1.5" />
+              Conectar canal
+            </Button>
+          </div>
+
+          {/* Lista de canais ativos */}
+          <div className="flex flex-col gap-2">
+            <Label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              Workspaces conectados ({canaisAtuais.length})
+            </Label>
+            {canaisAtuais.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                Nenhum canal aberto ainda para {ehLista ? 'esta lista' : 'esta ficha'}.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2 max-h-48 overflow-y-auto pr-1">
+                {canaisAtuais.map(c => (
+                  <div key={c.workspaceId} className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card p-2.5">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <FolderSync className="size-4 text-violet-500 shrink-0" />
+                      <span className="text-xs font-semibold text-foreground truncate">{nomeWorkspace(c.workspaceId)}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Select
+                        value={c.permissao}
+                        onValueChange={(val) => handleMudarPermissao(c.workspaceId, val)}
+                        disabled={salvando}
+                      >
+                        <SelectTrigger className="h-7 w-[138px] text-[11px] px-2">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="leitura">Somente visualização</SelectItem>
+                          <SelectItem value="edicao">Colaborativo (edição)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        disabled={salvando}
+                        onClick={() => handleRemover(c.workspaceId)}
+                        className="size-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
+                        title="Encerrar canal neste workspace"
+                      >
+                        <X className="size-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button type="button" size="sm" onClick={handleConcluir} disabled={salvando}>
+            {wsSelecionado ? 'Conectar e Concluir' : 'Concluído'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 };
 

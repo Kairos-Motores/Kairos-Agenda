@@ -70,7 +70,26 @@ export const parseListaSyncAgenda = (raw) => {
   } catch { return { fichas: false, subtasks: false }; }
 };
 
-// Serializa { automacoes, gerentes, cor, convidados, notificacoesInbox, syncAgenda } preservando os campos existentes
+// Canais de transmissão da lista inteira para outros workspaces (guardados em cr4a1_automacao)
+export const parseListaCanais = (raw) => {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.workspacesCanais)) {
+      return parsed.workspacesCanais
+        .filter(c => c && typeof c.workspaceId === 'string' && c.workspaceId.trim())
+        .map(c => ({
+          workspaceId: c.workspaceId.trim(),
+          permissao: c.permissao === 'edicao' ? 'edicao' : 'leitura',
+          criadoPor: c.criadoPor || '',
+          criadoEm: c.criadoEm || ''
+        }));
+    }
+    return [];
+  } catch { return []; }
+};
+
+// Serializa { automacoes, gerentes, cor, convidados, notificacoesInbox, syncAgenda, workspacesCanais } preservando os campos existentes
 export const serializarConfigLista = (rawAtual, mudancas = {}) => {
   const automacoes = mudancas.automacoes !== undefined ? mudancas.automacoes : parseAutomacoes(rawAtual);
   const gerentes = mudancas.gerentes !== undefined ? mudancas.gerentes : parseListaGerentes(rawAtual);
@@ -80,7 +99,10 @@ export const serializarConfigLista = (rawAtual, mudancas = {}) => {
     ? mudancas.notificacoesInbox.slice(-30)
     : parseListaNotificacoes(rawAtual);
   const syncAgenda = mudancas.syncAgenda !== undefined ? mudancas.syncAgenda : parseListaSyncAgenda(rawAtual);
-  return JSON.stringify({ automacoes, gerentes, cor, convidados, notificacoesInbox, syncAgenda });
+  const workspacesCanais = mudancas.workspacesCanais !== undefined
+    ? mudancas.workspacesCanais
+    : parseListaCanais(rawAtual);
+  return JSON.stringify({ automacoes, gerentes, cor, convidados, notificacoesInbox, syncAgenda, workspacesCanais });
 };
 
 // Verifica se uma ficha está no espaço de arquivadas

@@ -43,9 +43,22 @@ export const META_PADRAO = () => ({
   notificarSistema: true,
   notificarEmail: false,
   convidados: [],
+  workspacesCanais: [],
   lembretesSubtasksEnviados: [],
   notificacoesInbox: []
 });
+
+const normalizarWorkspacesCanais = (arr) => {
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .filter(c => c && typeof c.workspaceId === 'string' && c.workspaceId.trim())
+    .map(c => ({
+      workspaceId: c.workspaceId.trim(),
+      permissao: c.permissao === 'edicao' ? 'edicao' : 'leitura',
+      criadoPor: c.criadoPor || '',
+      criadoEm: c.criadoEm || ''
+    }));
+};
 
 export const parseAtividades = (raw) => {
   if (!raw) return [];
@@ -78,6 +91,7 @@ export const parseFichaMeta = (raw) => {
         notificarSistema: parsed.meta.notificarSistema !== false,
         notificarEmail: Boolean(parsed.meta.notificarEmail),
         convidados: Array.isArray(parsed.meta.convidados) ? parsed.meta.convidados.filter(Boolean) : [],
+        workspacesCanais: normalizarWorkspacesCanais(parsed.meta.workspacesCanais),
         lembretesSubtasksEnviados: Array.isArray(parsed.meta.lembretesSubtasksEnviados) ? parsed.meta.lembretesSubtasksEnviados.filter(Boolean) : [],
         notificacoesInbox: Array.isArray(parsed.meta.notificacoesInbox) ? parsed.meta.notificacoesInbox.filter(Boolean).slice(-30) : []
       };
@@ -100,6 +114,7 @@ export const parseFichaMeta = (raw) => {
           notificarSistema: metaEntry.meta.notificarSistema !== false,
           notificarEmail: Boolean(metaEntry.meta.notificarEmail),
           convidados: Array.isArray(metaEntry.meta.convidados) ? metaEntry.meta.convidados.filter(Boolean) : [],
+          workspacesCanais: normalizarWorkspacesCanais(metaEntry.meta.workspacesCanais),
           lembretesSubtasksEnviados: Array.isArray(metaEntry.meta.lembretesSubtasksEnviados) ? metaEntry.meta.lembretesSubtasksEnviados.filter(Boolean) : [],
           notificacoesInbox: Array.isArray(metaEntry.meta.notificacoesInbox) ? metaEntry.meta.notificacoesInbox.filter(Boolean).slice(-30) : []
         };
